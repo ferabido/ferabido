@@ -405,3 +405,60 @@ fn crlf_in_the_index_blob() {
         .checks(STATE)
         .run();
 }
+
+/// Tracked and new CR LF files (`f.txt`, `+f.txt` sorting before
+/// `.gitattributes`, `d/g.txt`, `d/+g.txt`), with `*.txt text eol=lf`
+/// in `attrs` staged and deleted from the work tree: the index copy
+/// counts only for the files git converts before it takes the deleted
+/// file out of the index.
+fn index_only_attributes(attrs: &str, tracked: bool) -> Fixture {
+    let files = ["+f.txt", "f.txt", "d/g.txt", "d/+g.txt"];
+    let mut fx = Fixture::new()
+        .ferabido(env!("CARGO_BIN_EXE_ferabido"))
+        .git(["init", "-q"])
+        .write("base", "base\n")
+        .git(["add", "base"])
+        .git(["commit", "-q", "-m", "base"]);
+    if tracked {
+        for f in files {
+            fx = fx.write(f, "x\r\ny\r\n");
+        }
+        fx = fx.git(["add", "."]).git(["commit", "-q", "-m", "files"]);
+    }
+    fx = fx.tick();
+    for f in files {
+        fx = fx.write(f, "z\r\nx\r\n");
+    }
+    fx.write(attrs, "*.txt text eol=lf\n")
+        .git(["add", attrs])
+        .remove(attrs)
+}
+
+#[test]
+fn deleted_attributes_in_index() {
+    for attrs in [".gitattributes", "d/.gitattributes"] {
+        for tracked in [false, true] {
+            for args in [
+                &["-A"][..],
+                &["."],
+                &["d"],
+                &["-u"],
+                &["--ignore-removal", "."],
+                &["f.txt", "d/g.txt"],
+                &["+f.txt", "f.txt", "d/g.txt", "d/+g.txt"],
+                &["-A", "d/g.txt", "d/+g.txt"],
+            ] {
+                let mut argv = vec!["add"];
+                argv.extend_from_slice(args);
+                index_only_attributes(attrs, tracked)
+                    .compare(&argv)
+                    .checks(STATE)
+                    .run();
+            }
+        }
+    }
+    // Only a file after `.gitattributes` changed: it does not see it.
+    let mut fx =
+        index_only_attributes(".gitattributes", true).git(["checkout", "--", "+f.txt", "d/+g.txt"]);
+    fx.compare(["add", "-A"]).checks(STATE).run();
+}

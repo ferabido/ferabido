@@ -170,6 +170,134 @@ fn entry_for_pre(
     }))
 }
 
+/// The `.gitattributes` files of the index that `add` removes (they are
+/// gone from the work tree), and which of the files it converts still see
+/// them.
+///
+/// Observed with git 2.56: git reads a `.gitattributes` from the index
+/// (when the work tree has none) at the time it first looks up a path of
+/// that directory, and keeps what it read while the paths it looks up stay
+/// inside the directory. The tracked files are taken in index order, the
+/// deleted `.gitattributes` taken out of the index where it comes; new
+/// files come after all of them. So a modified file sorting before the
+/// `.gitattributes` of its directory (`+a.txt`) makes the following
+/// files of the directory see it; usually no file does.
+struct AttrRemovals {
+    /// The directory (empty or ending in `/`) of each file.
+    dirs: Vec<Vec<u8>>,
+    /// Their positions in the index.
+    positions: Vec<usize>,
+    /// Taken out of the index by now.
+    removed: Vec<bool>,
+    /// What the lookups read of each directory, while kept: whether the
+    /// file was still there.
+    loaded: Vec<Option<bool>>,
+    hidden: ferabido_porcelain::worktree_content::HiddenIndexAttributes,
+}
+
+impl AttrRemovals {
+    /// The stage-0 `.gitattributes` entries of `index` for which
+    /// `removed(pos, entry)` holds (at most 64); `None` without any.
+    fn find(index: &Index, mut removed: impl FnMut(usize, &Entry) -> bool) -> Option<AttrRemovals> {
+        let mut r = AttrRemovals {
+            dirs: Vec::new(),
+            positions: Vec::new(),
+            removed: Vec::new(),
+            loaded: Vec::new(),
+            hidden: Default::default(),
+        };
+        for (pos, e) in index.entries().iter().enumerate() {
+            let Some(dir) = e.path().strip_suffix(b".gitattributes") else {
+                continue;
+            };
+            if !(dir.is_empty() || dir.ends_with(b"/"))
+                || e.stage() != Stage::MERGED
+                || !e.mode.is_file()
+                || !removed(pos, e)
+            {
+                continue;
+            }
+            if r.positions.len() == 64 {
+                break;
+            }
+            r.dirs.push(dir.to_vec());
+            r.positions.push(pos);
+            r.hidden.files.push(e.path().to_vec());
+        }
+        r.removed = vec![false; r.dirs.len()];
+        r.loaded = vec![None; r.dirs.len()];
+        (!r.dirs.is_empty()).then_some(r)
+    }
+
+    /// Goes through the tracked entries in index order: the files are
+    /// taken out where they come, `converted(pos, entry)` tells which
+    /// entries are converted (looked up).
+    fn tracked(&mut self, index: &Index, mut converted: impl FnMut(usize, &Entry) -> bool) {
+        let entries = index.entries();
+        for (pos, e) in entries.iter().enumerate() {
+            if let Some(i) = self.positions.iter().position(|&p| p == pos) {
+                self.removed[i] = true;
+                continue;
+            }
+            // An unmerged path counts once.
+            if e.stage() != Stage::MERGED && pos > 0 && entries[pos - 1].path() == e.path() {
+                continue;
+            }
+            if (e.mode.is_file() || e.stage() != Stage::MERGED) && converted(pos, e) {
+                self.lookup(e.path());
+            }
+        }
+    }
+
+    /// The attributes of `path` are looked up.
+    fn lookup(&mut self, path: &[u8]) {
+        let mut seen = 0u64;
+        for (i, dir) in self.dirs.iter().enumerate() {
+            if path.starts_with(dir) {
+                let visible = *self.loaded[i].get_or_insert(!self.removed[i]);
+                if visible {
+                    seen |= 1 << i;
+                }
+            } else {
+                // Left the directory: read again when the lookups return.
+                self.loaded[i] = None;
+            }
+        }
+        if seen != 0 {
+            self.hidden.visible.insert(path.to_vec(), seen);
+        }
+    }
+}
+
+/// For staging the tracked `staged` paths of `index` (the way `add -u`
+/// does, as `commit -a` and `stash` do): the index copies of the
+/// `.gitattributes` files among them that are gone from the work tree
+/// count only for the files converted before them ([`AttrRemovals`]).
+pub(crate) fn hide_removed_attributes(
+    repo: &Repo,
+    checker: &Checker,
+    index: &Index,
+    staged: &[Vec<u8>],
+) {
+    let named = |p: &[u8]| {
+        p.strip_suffix(b".gitattributes")
+            .is_some_and(|dir| dir.is_empty() || dir.ends_with(b"/"))
+    };
+    if !staged.iter().any(|p| named(p)) {
+        return;
+    }
+    let staged: std::collections::HashSet<&[u8]> = staged.iter().map(Vec::as_slice).collect();
+    let exists = |p: &[u8]| checker.lstat(p).ok().flatten().is_some();
+    let Some(mut r) = AttrRemovals::find(index, |_, e| staged.contains(e.path()) && !exists(e.path()))
+    else {
+        return;
+    };
+    r.tracked(index, |_, e| staged.contains(e.path()) && exists(e.path()));
+    if let Ok(conv) = repo.converter() {
+        conv.hide_index_attributes(r.hidden);
+    }
+}
+
 /// Fewer candidate files than this are hashed one by one, as before.
 const PREHASH_MIN: usize = 64;
 
@@ -595,6 +723,30 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
             !gone
         })
     });
+    // `.gitattributes` files deleted from the work tree whose removal this
+    // add stages: their index copies count only for the files converted
+    // before git takes them out of the index (see `AttrRemovals`).
+    let mut attr_removals = if intent || skip_tracked || (ignore_removal && !update) {
+        None
+    } else {
+        AttrRemovals::find(&index, |pos, e| {
+            !e.flags.skip_worktree
+                && !outside.entry(e)
+                && (pathspec.is_empty() || spec_match(&pathspec, attrs, e.path(), None).is_some())
+                && clean.get(pos) != Some(&true)
+                && checker.lstat(e.path()).ok().flatten().is_none()
+        })
+    };
+    if let Some(r) = attr_removals.as_mut() {
+        r.tracked(&index, |pos, e| {
+            clean.get(pos) != Some(&true)
+                && !e.flags.skip_worktree
+                && !outside.entry(e)
+                && (pathspec.is_empty() || spec_match(&pathspec, attrs, e.path(), None).is_some())
+                && checker.lstat(e.path()).ok().flatten().is_some()
+        });
+        conv.hide_index_attributes(r.hidden.clone());
+    }
     // Hashing the tracked files runs while the work tree is walked.
     let ahead = (tracked_jobs.len() >= PREHASH_MIN).then(|| {
         let odb = std::sync::Arc::clone(&repo.odb);
@@ -739,6 +891,15 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
 
     if resolved {
         refuse_conflict_markers(&repo, &index, &root, &pathspec, attrs, &outside)?;
+    }
+
+    if let Some(r) = attr_removals.as_mut() {
+        for (path, is_repo) in &found {
+            if !*is_repo {
+                r.lookup(path);
+            }
+        }
+        conv.hide_index_attributes(r.hidden.clone());
     }
 
     let prehashed = prehash.then(|| {

@@ -351,3 +351,31 @@ fn untracked_and_staged_edge_cases() {
     };
     each(in_way, &[&["stash", "pop"], &["stash", "pop", "--index"]]);
 }
+
+/// The work tree state of a stash with `.gitattributes` deleted from the
+/// work tree: its index copy does not count for the files after it.
+#[test]
+fn deleted_attributes() {
+    let fx = |changed: &[&str]| {
+        let mut fx = ferabido().git(["init", "-q"]);
+        for f in ["+f.txt", "f.txt", "d/g.txt"] {
+            fx = fx.write(f, "x\r\ny\r\n");
+        }
+        fx = fx
+            .write(".gitattributes", "*.txt text eol=lf\n")
+            .git(["add", "."])
+            .git(["commit", "-q", "-m", "one"])
+            .tick();
+        for f in changed {
+            fx = fx.write(f, "z\r\nx\r\n");
+        }
+        fx.remove(".gitattributes")
+    };
+    for changed in [&["f.txt", "d/g.txt"][..], &["+f.txt", "f.txt", "d/g.txt"]] {
+        let mut fx = fx(changed);
+        if fx.is_skipped() {
+            return;
+        }
+        fx.compare(["stash", "-q"]).run();
+    }
+}

@@ -483,3 +483,37 @@ fn unmerged_index() {
         .checks([Check::ExitCode, Check::Stdout, Check::Stderr, Check::Refs])
         .run();
 }
+
+/// CR LF files changed after `*.txt text eol=lf` was committed in
+/// `.gitattributes`, which is then deleted from the work tree: `-a`
+/// removes it from the index before it takes the files that sort after
+/// it, so they keep CR LF (`+f.txt` sorts before it).
+#[test]
+fn all_with_deleted_attributes() {
+    let fx = |changed: &[&str]| {
+        let mut fx = base();
+        for f in ["+f.txt", "f.txt", "d/g.txt"] {
+            fx = fx.write(f, "x\r\ny\r\n");
+        }
+        fx = fx
+            .git(["add", "."])
+            .git(["commit", "-q", "-m", "one"])
+            .tick()
+            .write(".gitattributes", "*.txt text eol=lf\n")
+            .git(["add", ".gitattributes"])
+            .git(["commit", "-q", "-m", "attributes"])
+            .tick();
+        for f in changed {
+            fx = fx.write(f, "z\r\nx\r\n");
+        }
+        fx.remove(".gitattributes")
+    };
+    check(
+        fx(&["f.txt", "d/g.txt"]),
+        &["commit", "-q", "-a", "-m", "c"],
+    );
+    check(
+        fx(&["+f.txt", "f.txt", "d/g.txt"]),
+        &["commit", "-q", "-a", "-m", "c"],
+    );
+}

@@ -273,6 +273,43 @@ struct Lookup {
     out: Outcome,
 }
 
+/// `.gitattributes` files of the index that an operation removes from it
+/// while it converts files (`add` staging their deletion from the work
+/// tree), and which paths still see them. git reads such a file from the
+/// index only while it is there: the files `add` takes in after the
+/// removal do not see it, unless the attributes of its directory were
+/// read before (by a path of that directory converted earlier, and kept
+/// while the paths stayed in it).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HiddenIndexAttributes {
+    /// The files (paths in the index), at most 64.
+    pub files: Vec<Vec<u8>>,
+    /// The paths that see some of them: bit `i` for `files[i]`. Other
+    /// paths see none of those in their directories.
+    pub visible: HashMap<Vec<u8>, u64>,
+}
+
+impl HiddenIndexAttributes {
+    /// Which of the files `path` sees: a bit for each, also set for the
+    /// files of other directories (they do not matter to it). `None` when
+    /// it sees all of them.
+    fn mask(&self, path: &[u8]) -> Option<u64> {
+        let n = self.files.len().min(64);
+        if n == 0 {
+            return None;
+        }
+        let full = if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
+        let mut mask = self.visible.get(path).copied().unwrap_or(0);
+        for (i, f) in self.files.iter().take(n).enumerate() {
+            let dir = &f[..f.len().saturating_sub(b".gitattributes".len())];
+            if !path.starts_with(dir) {
+                mask |= 1 << i;
+            }
+        }
+        (mask & full != full).then_some(mask & full)
+    }
+}
+
 /// Where the index of a [`Converter`] comes from.
 enum IndexSlot<I> {
     /// Loaded on first use.
@@ -318,6 +355,11 @@ pub struct Converter<O, I> {
     root: Option<PathBuf>,
     order: Order,
     lookup: RefCell<Option<Lookup>>,
+    /// [`Converter::hide_index_attributes`].
+    hidden: RefCell<Option<HiddenIndexAttributes>>,
+    /// The attribute stacks without some of the hidden files, by the mask
+    /// of those they keep.
+    hidden_lookups: RefCell<HashMap<u64, Lookup>>,
     /// The configured filter drivers by name.
     drivers: HashMap<Vec<u8>, Driver>,
     odb: O,
@@ -416,6 +458,8 @@ where
             root: work_tree.clone(),
             order,
             lookup: RefCell::new(None),
+            hidden: RefCell::new(None),
+            hidden_lookups: RefCell::new(HashMap::new()),
             drivers,
             odb,
             index: RefCell::new(index.map_or(IndexSlot::None, IndexSlot::Given)),
@@ -535,6 +579,23 @@ where
         *self.snapshot.borrow_mut() = None;
         self.sparse_read.borrow_mut().clear();
         *self.lookup.borrow_mut() = None;
+        self.hidden_lookups.borrow_mut().clear();
+    }
+
+    /// The `.gitattributes` files of the index in `hidden` count only for
+    /// the paths it names (see [`HiddenIndexAttributes`]): for `add`,
+    /// which removes them from the index while it adds files. The files
+    /// of the work tree are not affected.
+    pub fn hide_index_attributes(&self, hidden: HiddenIndexAttributes) {
+        let same = self
+            .hidden
+            .borrow()
+            .as_ref()
+            .is_some_and(|h| h.files == hidden.files);
+        if !same {
+            self.hidden_lookups.borrow_mut().clear();
+        }
+        *self.hidden.borrow_mut() = Some(hidden);
     }
 
     /// Tells `process` filters which ref (`ref=`) and commit or tree
@@ -660,29 +721,54 @@ where
     fn with_lookup<R>(&self, path: &[u8], f: impl FnOnce(&mut Lookup) -> R) -> R {
         if self.read_sparse_attributes(path) {
             *self.lookup.borrow_mut() = None;
+            self.hidden_lookups.borrow_mut().clear();
         }
-        let mut slot = self.lookup.borrow_mut();
-        let l = slot.get_or_insert_with(|| {
-            let source = Source::Snapshot {
-                root: self.root.clone(),
-                index: self.snapshot.borrow().clone().unwrap_or_default(),
-                order: self.order,
-            };
-            let mut attrs = Attributes::new(&self.attr_options, source);
-            let ids = ferabido_convert::ATTRIBUTES.map(|name| attrs.id(name));
-            Lookup {
-                attrs,
-                ids,
-                out: Outcome::default(),
+        let mask = self.hidden.borrow().as_ref().and_then(|h| h.mask(path));
+        let (r, warnings) = match mask {
+            None => {
+                let mut slot = self.lookup.borrow_mut();
+                let l = slot.get_or_insert_with(|| self.new_lookup(None));
+                let r = f(l);
+                (r, l.attrs.take_warnings())
             }
-        });
-        let r = f(l);
-        let warnings = l.attrs.take_warnings();
-        drop(slot);
+            Some(mask) => {
+                let mut lookups = self.hidden_lookups.borrow_mut();
+                let l = lookups
+                    .entry(mask)
+                    .or_insert_with(|| self.new_lookup(Some(mask)));
+                let r = f(l);
+                (r, l.attrs.take_warnings())
+            }
+        };
         for w in warnings {
             self.emit_attr(w);
         }
         r
+    }
+
+    /// A fresh attribute stack; with `keep`, of the hidden files only
+    /// those whose bit is set are read from the index.
+    fn new_lookup(&self, keep: Option<u64>) -> Lookup {
+        let mut index = self.snapshot.borrow().clone().unwrap_or_default();
+        if let (Some(keep), Some(hidden)) = (keep, self.hidden.borrow().as_ref()) {
+            for (i, f) in hidden.files.iter().take(64).enumerate() {
+                if keep & (1 << i) == 0 {
+                    index.remove(f);
+                }
+            }
+        }
+        let source = Source::Snapshot {
+            root: self.root.clone(),
+            index,
+            order: self.order,
+        };
+        let mut attrs = Attributes::new(&self.attr_options, source);
+        let ids = ferabido_convert::ATTRIBUTES.map(|name| attrs.id(name));
+        Lookup {
+            attrs,
+            ids,
+            out: Outcome::default(),
+        }
     }
 
     /// The conversion attributes of `path` (relative to the top, `/`

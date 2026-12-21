@@ -856,6 +856,7 @@ fn update_all(
             paths.push(e.path().to_vec());
         }
     }
+    super::add::hide_removed_attributes(repo, checker, index, &paths);
     for p in &paths {
         update_path(repo, checker, root, index, p)?;
     }

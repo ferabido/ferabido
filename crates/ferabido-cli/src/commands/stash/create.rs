@@ -886,6 +886,7 @@ fn work_tree_state(repo: &Repo, changed: &[Vec<u8>]) -> Result<ObjectId, Failed>
         ok_to_replace: true,
         ..Default::default()
     };
+    crate::commands::add::hide_removed_attributes(repo, &checker, &index, changed);
     for p in changed {
         let old = index.get(p, Stage::MERGED).cloned();
         if old
