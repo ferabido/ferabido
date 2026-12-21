@@ -33,6 +33,12 @@ pub trait Objects {
         let _ = ids;
     }
 
+    /// Whether [`Objects::prefetch`] may fetch anything (a partial
+    /// clone): otherwise the ids are not worth collecting.
+    fn prefetches(&self) -> bool {
+        false
+    }
+
     /// The same object store, when it can be shared between threads
     /// (parallel checkout). The default says no.
     fn as_sync(&self) -> Option<&(dyn Objects + Sync)> {
@@ -64,6 +70,10 @@ impl Objects for ObjectDatabase {
 
     fn prefetch(&self, ids: &[ObjectId]) {
         ObjectDatabase::prefetch(self, ids);
+    }
+
+    fn prefetches(&self) -> bool {
+        self.lazy_fetch().is_some_and(|l| l.enabled())
     }
 
     fn as_sync(&self) -> Option<&(dyn Objects + Sync)> {
