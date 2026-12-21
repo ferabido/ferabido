@@ -937,8 +937,17 @@ where
         let data = if conv.is_identity() {
             data
         } else {
-            let shown = String::from_utf8_lossy(path);
-            let hex = id.map(ObjectId::to_hex).unwrap_or_default();
+            // The path is shown only by an encoding, the id only put in by
+            // `ident`: neither is spelled out for the others.
+            let shown = if conv.attrs.encoding == ferabido_convert::EncodingAttr::None {
+                std::borrow::Cow::Borrowed("")
+            } else {
+                String::from_utf8_lossy(path)
+            };
+            let hex = match id {
+                Some(id) if conv.attrs.ident => id.to_hex(),
+                _ => String::new(),
+            };
             ferabido_convert::to_worktree(&shown, data, &conv, &hex, &mut |n| {
                 self.emit(diagnostic(n));
             })
