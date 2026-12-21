@@ -47,7 +47,7 @@ use ferabido_index::Index;
 use ferabido_object::{Object, ObjectKind};
 use ferabido_pathspec::{DirInterest, ParseOptions, Pathspec};
 use ferabido_porcelain::grep::diff_attribute;
-use ferabido_porcelain::grep::source::{IndexItem, IndexWalk, TreeWalk, read_worktree_file, within_depth};
+use ferabido_porcelain::grep::source::{IndexItem, IndexWalk, TreeWalk, WorktreeFiles, within_depth};
 
 use crate::grep::pattern::{Atom, Matcher, Syntax, Token};
 use crate::grep::{Colors, FuncName, Options, Printer, Source};
@@ -452,6 +452,9 @@ struct Attrs<'a> {
     /// Outside a repository with `--attr-source` / `GIT_ATTR_SOURCE` and
     /// the attributes needed: fatal at the first file, as in git.
     no_repo_source: bool,
+    /// The attributes come from the work tree (with the index as
+    /// fall-back), not from a tree: threads can read them themselves.
+    from_work_tree: bool,
 }
 
 /// What the attributes say about one path.
@@ -537,20 +540,46 @@ impl Grepper<'_> {
         matched && within_depth(self.pathspec, path, self.max_depth)
     }
 
+    /// How names are shown.
+    fn names(&self) -> Names {
+        Names {
+            prefix: (!self.full_name).then(|| self.prefix.clone()),
+            quote_high: (!self.printer.opts.null && self.printer.collect.is_none())
+                .then_some(self.quote_high),
+        }
+    }
+
     /// The name shown for `path` (relative to the top), after `label`.
     fn shown(&self, label: &[u8], path: &[u8]) -> Vec<u8> {
-        let rel = if self.full_name {
-            path.to_vec()
-        } else {
-            relative_to(path, &self.prefix)
-        };
-        let mut name = label.to_vec();
-        if self.printer.opts.null || self.printer.collect.is_some() {
-            name.extend_from_slice(&rel);
-        } else {
-            write_quoted(&mut name, &rel, self.quote_high);
+        self.names().shown(label, path)
+    }
+
+    /// What a thread rendered for `path` with a [`Printer::fresh`]
+    /// printer, assuming no attributes: put out unless the attributes of
+    /// `path` say something (then `false`, the caller prints the file).
+    /// `checked`: the thread found that the attributes say nothing.
+    fn take_rendered(
+        &mut self,
+        path: &[u8],
+        rendered: &[u8],
+        hit: bool,
+        checked: bool,
+    ) -> Result<bool, Die> {
+        if self.attrs.no_repo_source {
+            return Err(Die::Fatal(msg::ATTR_SOURCE_WITHOUT_REPO.into()));
         }
-        name
+        if !checked {
+            let info = self.attrs.info(path);
+            if info.binary.is_some() || info.driver.is_some() {
+                return Ok(false);
+            }
+        }
+        self.printer.out.extend_from_slice(rendered);
+        self.printer.hit |= hit;
+        if self.printer.out.len() >= 64 * 1024 {
+            self.flush();
+        }
+        Ok(true)
     }
 
     /// Search `data` of `path` shown as `name`.
@@ -609,6 +638,31 @@ impl Grepper<'_> {
     /// `-q`: the answer is known.
     fn done(&self) -> bool {
         self.printer.opts.quiet && self.printer.hit
+    }
+}
+
+/// How [`Grepper`] shows the name of a file (threads use a copy).
+#[derive(Clone)]
+struct Names {
+    /// Relative to this directory (not `--full-name`).
+    prefix: Option<Vec<u8>>,
+    /// Quoted, with high bytes quoted when `true` (not `-z`, `-O`).
+    quote_high: Option<bool>,
+}
+
+impl Names {
+    /// The name shown for `path` (relative to the top), after `label`.
+    fn shown(&self, label: &[u8], path: &[u8]) -> Vec<u8> {
+        let rel = match &self.prefix {
+            Some(prefix) => relative_to(path, prefix),
+            None => path.to_vec(),
+        };
+        let mut name = label.to_vec();
+        match self.quote_high {
+            Some(high) => write_quoted(&mut name, &rel, high),
+            None => name.extend_from_slice(&rel),
+        }
+        name
     }
 }
 
@@ -910,6 +964,7 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
             default_funcname: FuncName::Default,
             textconv: args.textconv,
             no_repo_source: false,
+            from_work_tree: tree_source.is_none(),
         },
         spec_attrs: spec_tree
             .map(|t| RefCell::new(crate::attributes::PathspecAttrs::new(&repo, &index, t))),
@@ -1079,108 +1134,261 @@ fn grep_parallel(
     p: &Parallel,
     by_worker: &(dyn Fn(usize) -> bool + Sync),
     load: &(dyn Fn(usize) -> Option<Vec<u8>> + Sync),
-    target: &dyn Fn(usize) -> (Vec<u8>, Vec<u8>),
+    target: &(dyn Fn(usize) -> (Vec<u8>, Vec<u8>) + Sync),
+    attrs: Option<&WorkerAttrs>,
 ) -> Result<(), Die> {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     use std::sync::{Condvar, Mutex};
-    /// How far the workers may run ahead of the output (bounds the
-    /// matching file contents held at once).
+    /// How far the workers may run ahead of the output, in files (bounds
+    /// the matching file contents held at once).
     const AHEAD: usize = 1024;
-    // Per item, once a worker is done with it: the contents and what the
-    // search decided, if there is a selected line.
-    type Done = Option<(Vec<u8>, ferabido_porcelain::grep::Found)>;
-    let found: Vec<Mutex<Option<Done>>> = (0..n).map(|_| Mutex::new(None)).collect();
-    let next = AtomicUsize::new(0);
-    let consumed = AtomicUsize::new(0);
-    let stop = AtomicBool::new(false);
-    // Signals a finished item (to the output) and output progress (to
-    // the workers); conditions are changed before and checked under it.
-    let gate = (Mutex::new(()), Condvar::new());
-    fn lock(m: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+    /// Files a worker takes at once at most: handing over runs of files
+    /// instead of single ones saves most of the waking up (a work tree
+    /// of 845,000 small files took 15 futex calls a file), and a worker
+    /// reads the attributes of fewer directories another one read too
+    /// (the directories a run starts in).
+    const RUN: usize = 128;
+    /// A file with a selected line (or a failed search): its contents
+    /// and what the search decided; what it prints when its attributes
+    /// say nothing, if the worker could render it.
+    struct Hit {
+        data: Vec<u8>,
+        found: ferabido_porcelain::grep::Found,
+        rendered: Option<Rendered>,
+    }
+    struct Rendered {
+        path: Vec<u8>,
+        out: Vec<u8>,
+        hit: bool,
+        /// The worker's attributes say nothing about the file.
+        checked: bool,
+    }
+    // Per file, once a worker is done with it.
+    type Done = Option<Hit>;
+    /// A run of files: their results and whether they are all there.
+    struct Run {
+        done: Mutex<Vec<Done>>,
+        ready: AtomicBool,
+    }
+    fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         m.lock().unwrap_or_else(|e| e.into_inner())
     }
     let threads = p.threads.min(n.div_ceil(PARALLEL_MIN_FILES)).max(1);
+    let run_len = (n / (threads * 8)).clamp(1, RUN);
+    let runs: Vec<Run> = (0..n.div_ceil(run_len))
+        .map(|_| Run {
+            done: Mutex::new(Vec::new()),
+            ready: AtomicBool::new(false),
+        })
+        .collect();
+    let ahead = AHEAD.div_ceil(run_len).max(2 * threads);
+    let next = AtomicUsize::new(0);
+    // Runs the output is done with.
+    let consumed = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    // Who sleeps: the output waiting for a run, workers waiting for the
+    // output to catch up. Each side changes its condition, then looks
+    // whether the other sleeps and only then wakes it (under `gate`); the
+    // sleeper announces itself under `gate` before it looks again.
+    let output_waits = AtomicBool::new(false);
+    let workers_wait = AtomicUsize::new(0);
+    let gate = Mutex::new(());
+    let (to_output, to_workers) = (Condvar::new(), Condvar::new());
+    // When what a file prints depends on nothing else, the workers render
+    // it (the output only checks the attributes), so that the output
+    // thread is not the one that limits the speed when most files match.
+    let render = g.printer.stateless() && !g.printer.opts.quiet;
+    /// Code pages are given back less often while the threads run.
+    struct SlowTrim;
+    impl Drop for SlowTrim {
+        fn drop(&mut self) {
+            crate::trim_code_slowly(false);
+        }
+    }
+    let _slow = (threads > 1).then(|| {
+        crate::trim_code_slowly(true);
+        SlowTrim
+    });
     std::thread::scope(|s| -> Result<(), Die> {
         for _ in 0..threads {
             // Each worker has its own matcher (sharing the compiled
             // patterns).
             let m = g.matcher.clone();
-            let (found, next, consumed, stop, gate) = (&found, &next, &consumed, &stop, &gate);
+            let mut renderer = render.then(|| (g.printer.fresh(), g.names()));
+            let attrs = if render { attrs } else { None };
+            let (runs, next, consumed, stop, gate) = (&runs, &next, &consumed, &stop, &gate);
+            let (output_waits, workers_wait, to_output, to_workers) =
+                (&output_waits, &workers_wait, &to_output, &to_workers);
             s.spawn(move || {
+                // The worker's own attributes, made here (they are not
+                // `Send`), for the paths of its runs in order.
+                let mut attrs = attrs.map(|w| {
+                    let mut a = ferabido_attr::Attributes::new(
+                        &w.options,
+                        ferabido_attr::Source::Snapshot {
+                            root: Some(w.root.clone()),
+                            index: w.index.clone(),
+                            order: ferabido_attr::Order::WorkTreeFirst,
+                        },
+                    );
+                    a.sorted_lookups();
+                    let diff = a.id(b"diff");
+                    (a, diff, ferabido_attr::Outcome::default())
+                });
                 loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    if i >= n {
+                    let r = next.fetch_add(1, SeqCst);
+                    if r >= runs.len() {
                         break;
                     }
-                    {
-                        let mut guard = lock(&gate.0);
-                        while i >= consumed.load(Ordering::Acquire) + AHEAD && !stop.load(Ordering::Acquire) {
-                            guard = gate.1.wait(guard).unwrap_or_else(|e| e.into_inner());
+                    if r >= consumed.load(SeqCst) + ahead {
+                        let mut guard = lock(gate);
+                        workers_wait.fetch_add(1, SeqCst);
+                        while r >= consumed.load(SeqCst) + ahead && !stop.load(SeqCst) {
+                            guard = to_workers.wait(guard).unwrap_or_else(|e| e.into_inner());
                         }
+                        workers_wait.fetch_sub(1, SeqCst);
                     }
-                    if stop.load(Ordering::Acquire) {
+                    if stop.load(SeqCst) {
                         break;
                     }
-                    if !by_worker(i) {
-                        continue;
-                    }
-                    // A failed search is left to the printing thread
-                    // (it dies there).
-                    let done: Done = load(i).and_then(|data| {
+                    let files = r * run_len..((r + 1) * run_len).min(n);
+                    let mut done = Vec::with_capacity(files.len());
+                    for i in files {
+                        if !by_worker(i) {
+                            done.push(None);
+                            continue;
+                        }
+                        // A failed search is left to the printing thread
+                        // (it dies there).
+                        let Some(data) = load(i) else {
+                            done.push(None);
+                            continue;
+                        };
                         let found =
                             ferabido_porcelain::grep::search_found(&m, &data, p.max_count, p.after);
-                        let wanted = found.count > 0 || found.error.is_some();
+                        if found.count == 0 && found.error.is_none() {
+                            done.push(None);
+                            continue;
+                        }
+                        let rendered = match &mut renderer {
+                            Some((printer, names)) if found.error.is_none() => 'render: {
+                                let (label, path) = target(i);
+                                // Files with attributes are left to the
+                                // output thread.
+                                let checked = match &mut attrs {
+                                    Some((a, diff, out)) => {
+                                        a.lookup_into(&path, false, out);
+                                        if !out.get(*diff).is_unspecified() {
+                                            break 'render None;
+                                        }
+                                        true
+                                    }
+                                    None => false,
+                                };
+                                let name = names.shown(&label, &path);
+                                printer.hit = false;
+                                let src = Source {
+                                    name: &name,
+                                    data: &data,
+                                    binary: None,
+                                    funcname: &FuncName::Default,
+                                };
+                                printer.grep(&m, &src, Some(found.clone()));
+                                let out = std::mem::take(&mut printer.out);
+                                // A failed search is printed again by the
+                                // output thread, which dies with it.
+                                printer.error.take().is_none().then_some(Rendered {
+                                    path,
+                                    out,
+                                    hit: printer.hit,
+                                    checked,
+                                })
+                            }
+                            _ => None,
+                        };
                         let data = if p.counts_only { Vec::new() } else { data };
-                        wanted.then_some((data, found))
-                    });
-                    *found[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
-                    let _guard = lock(&gate.0);
-                    gate.1.notify_all();
+                        done.push(Some(Hit {
+                            data,
+                            found,
+                            rendered,
+                        }));
+                    }
+                    *lock(&runs[r].done) = done;
+                    runs[r].ready.store(true, SeqCst);
+                    if output_waits.load(SeqCst) {
+                        let _guard = lock(gate);
+                        to_output.notify_one();
+                    }
                 }
             });
         }
         let finish = || {
-            stop.store(true, Ordering::Release);
-            let _guard = lock(&gate.0);
-            gate.1.notify_all();
+            stop.store(true, SeqCst);
+            let _guard = lock(&gate);
+            to_workers.notify_all();
         };
-        #[allow(clippy::needless_range_loop)] // `i` also indexes the callbacks
-        for i in 0..n {
+        for (r, run) in runs.iter().enumerate() {
             if g.done() {
                 break;
             }
-            let (data, pre) = if by_worker(i) {
-                let mut guard = lock(&gate.0);
-                let done = loop {
-                    if let Some(d) = found[i].lock().unwrap_or_else(|e| e.into_inner()).take() {
-                        break d;
+            if !run.ready.load(SeqCst) {
+                let mut guard = lock(&gate);
+                output_waits.store(true, SeqCst);
+                while !run.ready.load(SeqCst) {
+                    guard = to_output.wait(guard).unwrap_or_else(|e| e.into_inner());
+                }
+                output_waits.store(false, SeqCst);
+            }
+            let done = std::mem::take(&mut *lock(&run.done));
+            consumed.store(r + 1, SeqCst);
+            if workers_wait.load(SeqCst) > 0 {
+                let _guard = lock(&gate);
+                to_workers.notify_all();
+            }
+            for (k, done) in done.into_iter().enumerate() {
+                if g.done() {
+                    break;
+                }
+                let i = r * run_len + k;
+                let (data, pre) = if by_worker(i) {
+                    let Some(hit) = done else { continue };
+                    if let Some(r) = &hit.rendered {
+                        match g.take_rendered(&r.path, &r.out, r.hit, r.checked) {
+                            Ok(true) => continue,
+                            Ok(false) => {}
+                            Err(err) => {
+                                finish();
+                                return Err(err);
+                            }
+                        }
                     }
-                    guard = gate.1.wait(guard).unwrap_or_else(|e| e.into_inner());
+                    (hit.data, Some(hit.found))
+                } else {
+                    match load(i) {
+                        Some(d) => (d, None),
+                        None => continue,
+                    }
                 };
-                consumed.store(i + 1, Ordering::Release);
-                gate.1.notify_all();
-                drop(guard);
-                match done {
-                    Some((d, f)) => (d, Some(f)),
-                    None => continue,
+                let (label, path) = target(i);
+                let name = g.shown(&label, &path);
+                if let Err(err) = g.search_found(&name, Some(&path), &data, pre) {
+                    finish();
+                    return Err(err);
                 }
-            } else {
-                consumed.store(i + 1, Ordering::Release);
-                match load(i) {
-                    Some(d) => (d, None),
-                    None => continue,
-                }
-            };
-            let (label, path) = target(i);
-            let name = g.shown(&label, &path);
-            if let Err(err) = g.search_found(&name, Some(&path), &data, pre) {
-                finish();
-                return Err(err);
             }
         }
         finish();
         Ok(())
     })
+}
+
+/// What a thread of [`grep_parallel`] needs to read the attributes of the
+/// work tree itself (as [`crate::attributes::open`] does without a tree).
+struct WorkerAttrs {
+    options: ferabido_attr::Options,
+    root: PathBuf,
+    /// The `.gitattributes` of the index.
+    index: HashMap<Vec<u8>, Vec<u8>>,
 }
 
 /// [`grep_index`] of the work tree files, without untracked files and
@@ -1205,10 +1413,18 @@ fn grep_worktree_parallel(
         }
     }
     let odb = repo.odb();
+    let files = WorktreeFiles::new(root);
+    let attrs = (g.attrs.from_work_tree && g.attrs.attrs.is_some() && g.attrs.diff.is_some()).then(|| {
+        WorkerAttrs {
+            options: crate::attributes::options(repo),
+            root: root.to_path_buf(),
+            index: ferabido_attr::snapshot(index, odb),
+        }
+    });
     let load = |i: usize| {
         let (e, from_worktree) = &items[i];
         if *from_worktree {
-            read_worktree_file(root, e.path())
+            files.read(e.path())
         } else {
             odb.read(&replace.get(&e.id)).ok().flatten().map(|o| o.data)
         }
@@ -1220,6 +1436,7 @@ fn grep_worktree_parallel(
         &|i| items[i].1,
         &load,
         &|i| (Vec::new(), items[i].0.path().to_vec()),
+        attrs.as_ref(),
     )
 }
 
@@ -1258,6 +1475,7 @@ fn grep_tree_parallel(
         &|_| true,
         &load,
         &|i| (label.to_vec(), items[i].0.clone()),
+        None,
     )
 }
 
@@ -1274,6 +1492,7 @@ fn grep_index(
     untracked: &mut Option<&mut std::collections::VecDeque<Vec<u8>>>,
 ) -> Result<(), Die> {
     let mut walk = IndexWalk::new(root.is_some());
+    let files = root.map(WorktreeFiles::new);
     while !g.done() {
         let wanted = |p: &[u8]| {
             if base.is_empty() {
@@ -1332,8 +1551,8 @@ fn grep_index(
                 break;
             }
         }
-        let data = match root {
-            Some(r) if from_worktree => match read_worktree_file(r, e.path()) {
+        let data = match &files {
+            Some(f) if from_worktree => match f.read(e.path()) {
                 Some(d) => d,
                 None => continue,
             },
@@ -1590,6 +1809,7 @@ fn run_no_index(
             default_funcname: FuncName::Default,
             textconv: false,
             no_repo_source,
+            from_work_tree: false,
         },
         spec_attrs: None,
         submodules: None,

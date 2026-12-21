@@ -883,6 +883,29 @@ const PACK_COMMANDS: &[&str] = &[
 #[cfg(target_os = "linux")]
 const UNTRIMMED_COMMANDS: &[&str] = &["am", "cherry-pick", "merge", "rebase", "revert"];
 
+/// How often [`trim_code_pages`] gives the code back, in milliseconds
+/// (see [`trim_code_slowly`]).
+#[cfg(target_os = "linux")]
+static TRIM_INTERVAL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// While several threads run the same hot code (`grep`'s searching
+/// threads), [`trim_code_pages`] gives the code back every 20 ms instead
+/// of every millisecond: each drop interrupts every CPU the threads run
+/// on, and every thread faults the code in again (on 845,000 files
+/// `grep` took 90,000 minor faults instead of 9,000). What is resident
+/// at the peak hardly changes: the code used in the last milliseconds,
+/// all of it hot. `false` goes back to every millisecond.
+#[cfg(target_os = "linux")]
+pub(crate) fn trim_code_slowly(slowly: bool) {
+    TRIM_INTERVAL_MS.store(
+        if slowly { 20 } else { 1 },
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn trim_code_slowly(_slowly: bool) {}
+
 /// Commands that touch little memory and end quickly: transparent huge
 /// pages only cost them time (each 2 MiB page is zeroed on first touch)
 /// and memory, while the commands that walk history gain from them
@@ -1062,7 +1085,7 @@ fn resident_bytes() -> u64 {
 }
 
 /// A thread gives the pages of the program's own code back every
-/// millisecond (see [`PACK_COMMANDS`]).
+/// millisecond (see [`PACK_COMMANDS`], [`trim_code_slowly`]).
 #[cfg(target_os = "linux")]
 pub(crate) fn trim_code_pages() {
     static TRIM: std::sync::Once = std::sync::Once::new();
@@ -1087,7 +1110,8 @@ pub(crate) fn trim_code_pages() {
                 let start = start & !(page - 1);
                 let end = end & !(page - 1);
                 for round in 0u64.. {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    let ms = TRIM_INTERVAL_MS.load(std::sync::atomic::Ordering::Relaxed);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
                     // Once the process holds a lot of memory (the packs of
                     // a large repository), the few megabytes of code are
                     // no longer worth the faults of reading them again

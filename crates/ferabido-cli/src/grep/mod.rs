@@ -160,6 +160,23 @@ impl Printer {
         }
     }
 
+    /// A printer with the same options and colours, nothing printed yet:
+    /// a thread renders files with it ahead of the output (see
+    /// [`Printer::stateless`]).
+    #[must_use]
+    pub fn fresh(&self) -> Printer {
+        Printer::new(self.opts.clone(), self.colors.clone())
+    }
+
+    /// Whether what a file prints depends on the file alone, not on the
+    /// files printed before it (`--` between files with context lines,
+    /// `--break`) or collected names (`-O`): then a [`Printer::fresh`]
+    /// one renders it the same.
+    #[must_use]
+    pub fn stateless(&self) -> bool {
+        !self.context_mode() && !self.opts.file_break && self.collect.is_none()
+    }
+
     fn context_mode(&self) -> bool {
         self.opts.before > 0 || self.opts.after > 0 || self.opts.function_context
     }

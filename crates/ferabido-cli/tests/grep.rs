@@ -887,6 +887,65 @@ fn perl_limits_are_fatal() {
     }
 }
 
+/// Many files on several threads with attributes: the threads render the
+/// files their attributes say nothing about, the others (`-diff`,
+/// `binary`, `diff=<driver>`, `diff` set on a binary file) are printed
+/// as git does; nested `.gitattributes`, an untracked one, names that
+/// need quoting and a search from a subdirectory.
+#[test]
+fn threads_render_with_attributes() {
+    let mut fx = Fixture::new()
+        .ferabido(env!("CARGO_BIN_EXE_ferabido"))
+        .git(["init", "-q", "-b", "main"]);
+    let files = if cfg!(windows) { 40 } else { 300 };
+    for i in 0..files {
+        let body = match i % 4 {
+            0 => format!("alpha {i}\nbeta\n"),
+            1 => format!("\u{0}binary alpha {i}\n"),
+            2 => format!("x\nalpha\talpha {i}\n"),
+            _ => "nothing\n".to_string(),
+        };
+        let name = match i % 9 {
+            0 => format!("a/b{}/f{i}.txt", i % 3),
+            1 => format!("a/b{}/f{i}.bin", i % 3),
+            2 => format!("a/c/sp ace {i}.yml"),
+            3 => format!("a/c/d/t\u{e4}b{i}.dat"),
+            4 => format!("z/f{i}.dat"),
+            _ => format!("a/b{}/g{i}.c", i % 4),
+        };
+        fx = fx.write(name, body);
+    }
+    fx = fx
+        .write(".gitattributes", "*.bin -diff\n*.c diff=cpp\n")
+        .write("a/b1/.gitattributes", "*.txt binary\n")
+        .write("a/c/.gitattributes", "*.yml diff\n")
+        .git(["add", "."])
+        .git(["commit", "-q", "-m", "x"])
+        // Only in the work tree: read before the index's (none here).
+        .write("z/.gitattributes", "f4*.dat -diff\n");
+    let lists: &[&[&str]] = &[
+        &["--threads=4", "alpha"],
+        &["--threads=4", "-n", "--column", "alpha"],
+        &["--threads=4", "-o", "-h", "alpha"],
+        &["--threads=4", "-a", "alpha"],
+        &["--threads=4", "-I", "alpha"],
+        &["--threads=4", "-c", "alpha"],
+        &["--threads=4", "--heading", "-n", "alpha"],
+        &["--threads=4", "-z", "alpha"],
+        &["--threads=4", "--full-name", "alpha"],
+        &["--threads=4", "-p", "alpha"],
+        &["--threads=4", "--color=always", "alpha"],
+    ];
+    for args in lists {
+        let mut argv = vec!["grep"];
+        argv.extend_from_slice(args);
+        fx.compare(&argv).output_only().run();
+        let mut sub = vec!["-C", "a", "grep"];
+        sub.extend_from_slice(args);
+        fx.compare(&sub).output_only().run();
+    }
+}
+
 /// Many files on several threads: the counts, names and lines are those
 /// of git (the threads hand over only what the output needs).
 #[test]
