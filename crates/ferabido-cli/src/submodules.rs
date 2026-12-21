@@ -38,6 +38,12 @@ pub fn load_gitmodules(repo: &Repo, index: Option<&Index>) -> Result<Gitmodules,
             read.as_ref()
         }
     };
+    load_gitmodules_with(repo, index)
+}
+
+/// [`load_gitmodules`] with the index as given: `None` reads no index
+/// (for an index known to hold no `.gitmodules` entry).
+pub fn load_gitmodules_with(repo: &Repo, index: Option<&Index>) -> Result<Gitmodules, Die> {
     match ferabido_porcelain::submodule::read_gitmodules(repo, index) {
         Ok((gm, diags)) => {
             print_diagnostics(&diags);

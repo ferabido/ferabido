@@ -723,3 +723,57 @@ fn a_large_index_without_offset_table_parses_the_same_on_threads() {
         }
     }
 }
+
+/// The quick walk for submodules: only a plain index without a gitlink or
+/// `.gitmodules` entry is known to lack them.
+#[test]
+fn file_lacks_submodules() {
+    let dir = std::env::temp_dir().join(format!("ferabido-index-sub-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("index");
+    let lacks = |bytes: &[u8], kind| {
+        std::fs::write(&path, bytes).unwrap();
+        Index::file_lacks_submodules(&path, kind)
+    };
+    for kind in HashKind::ALL {
+        for version in [2, 3, 4] {
+            let mut index = sample(kind);
+            index.set_version(version);
+            // A long path (over 0xfff bytes) and extended flags.
+            let mut long = entry(kind, &"x".repeat(5000), 0);
+            long.flags.intent_to_add = true;
+            index.add(long, AddOptions::default()).unwrap();
+            let plain = index.to_bytes(&WriteOptions::default());
+            assert!(lacks(&plain, kind), "v{version}");
+
+            let mut with_link = index.clone();
+            let mut sub = entry(kind, "a/sub", 0);
+            sub.mode = Mode::GITLINK;
+            with_link.add(sub, AddOptions::default()).unwrap();
+            assert!(!lacks(&with_link.to_bytes(&WriteOptions::default()), kind));
+
+            for stage in [0, 2] {
+                let mut with_gm = index.clone();
+                with_gm
+                    .add(entry(kind, ".gitmodules", stage), AddOptions::default())
+                    .unwrap();
+                assert!(!lacks(&with_gm.to_bytes(&WriteOptions::default()), kind));
+            }
+            // A name that only shares a prefix with `.gitmodules`.
+            let mut near = index.clone();
+            near.add(entry(kind, ".gitmodulesx", 0), AddOptions::default())
+                .unwrap();
+            assert!(lacks(&near.to_bytes(&WriteOptions::default()), kind));
+
+            // Split and sparse indexes are beyond the walk, as are
+            // truncated files.
+            assert!(!lacks(&append_ext(&plain, kind, b"sdir", b""), kind));
+            assert!(!lacks(&append_ext(&plain, kind, b"link", b""), kind));
+            assert!(lacks(&append_ext(&plain, kind, b"ZZZZ", b"abc"), kind));
+            assert!(!lacks(&plain[..plain.len() / 2], kind));
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert!(Index::file_lacks_submodules(&path, HashKind::Sha1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

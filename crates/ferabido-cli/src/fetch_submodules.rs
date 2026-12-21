@@ -326,13 +326,43 @@ struct Task {
 /// Whether a submodule is configured in `.gitmodules` (of the work tree,
 /// the index or `HEAD`) or a submodule repository lives in
 /// `$GIT_DIR/modules`: only then can new commits change one that matters.
-fn may_have_submodules(repo: &Repo) -> bool {
-    let index = repo.read_index().ok().map(|(i, _)| i);
-    let configured = ferabido_porcelain::submodule::read_gitmodules(repo, index.as_ref())
+fn may_have_submodules(repo: &Repo, index: &IndexRead) -> bool {
+    let configured = ferabido_porcelain::submodule::read_gitmodules(repo, index.get())
         .map_or(true, |(gm, _)| !gm.is_empty());
     configured
         || std::fs::read_dir(repo.setup.git_dir.join("modules"))
             .is_ok_and(|mut d| d.next().is_some())
+}
+
+/// The index as far as the submodule fetch needs it.
+enum IndexRead {
+    /// Read in full.
+    Read(Box<ferabido_index::Index>),
+    /// Known to hold no gitlink and no `.gitmodules` entry, not read: on
+    /// winget-pkgs (845,000 entries) reading it was most of a fetch that
+    /// had nothing to do, and it was read twice.
+    NoSubmodules,
+    /// Not readable.
+    Broken,
+}
+
+impl IndexRead {
+    fn new(repo: &Repo) -> IndexRead {
+        if ferabido_index::Index::file_lacks_submodules(repo.index_path(), repo.hash) {
+            return IndexRead::NoSubmodules;
+        }
+        match repo.read_index() {
+            Ok((index, _)) => IndexRead::Read(Box::new(index)),
+            Err(_) => IndexRead::Broken,
+        }
+    }
+
+    fn get(&self) -> Option<&ferabido_index::Index> {
+        match self {
+            IndexRead::Read(index) => Some(index),
+            IndexRead::NoSubmodules | IndexRead::Broken => None,
+        }
+    }
 }
 
 /// Fetch the submodules after the superproject fetched `new` (the refs
@@ -350,7 +380,8 @@ pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) ->
     // As git: no history walk when no submodule is configured and none
     // was absorbed into $GIT_DIR/modules (a fetch of a large repository
     // without submodules spent seconds diffing the new commits).
-    let changed = if may_have_submodules(repo) {
+    let index = IndexRead::new(repo);
+    let changed = if may_have_submodules(repo, &index) {
         changed_submodules(repo, &objects, new, old)
     } else {
         Vec::new()
@@ -375,9 +406,9 @@ pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) ->
     // The submodules of the index, when there is a work tree.
     if let Some(wt) = repo.setup.work_tree.as_ref() {
         let root = repo.setup.cwd.join(wt);
-        if let Ok((index, _)) = repo.read_index() {
-            let gm = crate::submodules::load_gitmodules(repo, Some(&index)).unwrap_or_default();
-            for e in index.entries() {
+        if !matches!(index, IndexRead::Broken) {
+            let gm = crate::submodules::load_gitmodules_with(repo, index.get()).unwrap_or_default();
+            for e in index.get().map_or(&[][..], |i| i.entries()) {
                 if !e.mode.is_gitlink() || e.stage().is_conflict() {
                     continue;
                 }

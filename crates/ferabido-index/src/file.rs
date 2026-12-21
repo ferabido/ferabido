@@ -178,6 +178,20 @@ impl Index {
         }
     }
 
+    /// Whether the index file at `path` certainly holds neither a gitlink
+    /// entry nor a `.gitmodules` entry (in any stage): a quick walk over
+    /// the entry headers instead of a full read, for commands that only
+    /// look at the index for submodules (`fetch` on a large index without
+    /// any). A missing file holds none. `false` when the file holds one,
+    /// cannot be read, or the walk cannot tell (a split or sparse index,
+    /// anything unusual): the caller then reads the index.
+    pub fn file_lacks_submodules(path: impl AsRef<Path>, kind: HashKind) -> bool {
+        match FileData::open(path.as_ref()) {
+            Ok(data) => crate::read::mentions_submodules(data.as_slice(), kind) == Some(false),
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        }
+    }
+
     /// Writes the index to `path` through `<path>.lock`: the lock is taken,
     /// the new content written and renamed over `path`. On error the lock
     /// is rolled back. A split index writes its shared index next to it.

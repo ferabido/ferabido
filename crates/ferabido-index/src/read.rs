@@ -201,6 +201,74 @@ fn parse_one(
     Ok(index)
 }
 
+/// Whether the index `data` holds a submodule (a gitlink entry) or a
+/// `.gitmodules` entry, in any stage, found by a walk over the entry
+/// headers that builds no entries. `None` when the walk cannot tell: a
+/// split index (its entries live partly in the shared index), a sparse
+/// index (a sparse directory may hide a gitlink), anything unusual in the
+/// file. Callers then read the index in full.
+pub(crate) fn mentions_submodules(data: &[u8], kind: HashKind) -> Option<bool> {
+    const GITMODULES: &[u8] = b".gitmodules";
+    let hash_len = kind.byte_len();
+    if data.len() < HEADER_LEN + hash_len || &data[..4] != SIGNATURE {
+        return None;
+    }
+    let version = be32(&data[4..8]);
+    if !(2..=4).contains(&version) {
+        return None;
+    }
+    let count = be32(&data[8..12]) as usize;
+    let body = &data[..data.len() - hash_len];
+    let min_entry = STAT_LEN + hash_len + 2;
+    let mut pos = HEADER_LEN;
+    let mut prev_path: Vec<u8> = Vec::new();
+    let mut found = false;
+    for _ in 0..count {
+        let start = pos;
+        let fixed = body.get(start..start + min_entry)?;
+        match be32(&fixed[24..]) >> 12 {
+            0o16 => found = true,
+            // A sparse directory entry.
+            0o04 => return None,
+            _ => {}
+        }
+        let flags = be16(&fixed[STAT_LEN + hash_len..]);
+        pos = start + min_entry;
+        if flags & bits::EXTENDED != 0 {
+            pos += 2;
+        }
+        let rest = body.get(pos..)?;
+        if version == 4 {
+            let (strip, used) = varint::decode(rest)?;
+            let keep = prev_path.len().checked_sub(strip)?;
+            let name = &rest[used..];
+            let nul = name.iter().position(|&b| b == 0)?;
+            prev_path.truncate(keep);
+            prev_path.extend_from_slice(&name[..nul]);
+            found |= prev_path == GITMODULES;
+            pos += used + nul + 1;
+        } else {
+            let name_len = usize::from(flags & bits::NAME_MASK);
+            let len = if name_len < usize::from(bits::NAME_MASK) {
+                (rest.get(name_len) == Some(&0)).then_some(name_len)?
+            } else {
+                rest.iter().position(|&b| b == 0)?
+            };
+            found |= &rest[..len] == GITMODULES;
+            pos = start + ((pos - start + len + 8) & !7);
+        }
+    }
+    // The extensions: a split or sparse index is beyond this walk.
+    while pos < body.len() {
+        let header = body.get(pos..pos + 8)?;
+        if matches!(&header[..4], b"link" | b"sdir") {
+            return None;
+        }
+        pos = pos.checked_add(8 + be32(&header[4..]) as usize)?;
+    }
+    (pos == body.len()).then_some(found)
+}
+
 /// Parses `count` entries starting at `pos`; returns them and the position
 /// after the last one. In version 4 the first entry of an offset table
 /// `block` strips all of a previous path that is not known here.
