@@ -515,7 +515,7 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
     // What is reachable, and what goes into the new pack. Promisor
     // objects are left to the promisor packs.
     let partial = crate::promisor::has_remote(&config);
-    let selection = repack::select(
+    let mut selection = repack::select(
         &crate::housekeeping::sources(&setup),
         &odb,
         &objects_dir,
@@ -535,6 +535,11 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
         },
         &crate::callbacks::stderr_sink(),
     )?;
+    // What the walk marked is needed again only to loosen what is not
+    // reachable; it is a large table to keep through the pack and bitmap.
+    if !(delete && pack_everything && all_loosen && !keep_unreachable.get()) {
+        selection.walk.seen = Default::default();
+    }
     let packs = &selection.packs;
     let walk = &selection.walk;
     let chosen = selection.chosen();
