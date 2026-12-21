@@ -510,6 +510,9 @@ pub struct Checker {
     /// still has them is taken as unchanged without looking at the file
     /// again, like git's in-core "up to date" mark.
     uptodate: RefCell<HashMap<Arc<[u8]>, Mark>>,
+    /// Whether [`Checker::note_clean`] and [`Checker::note_uptodate`]
+    /// record anything ([`Checker::without_marks`]).
+    marks: bool,
 }
 
 /// What an up-to-date or verified mark records: the blob, the mode and
@@ -550,11 +553,25 @@ impl Checker {
             precompose: Precompose::default(),
             verified: RefCell::new(HashMap::new()),
             uptodate: RefCell::new(HashMap::new()),
+            marks: true,
         }
+    }
+
+    /// A checker whose [`Checker::note_clean`] and
+    /// [`Checker::note_uptodate`] record nothing: for a process that looks
+    /// at no file again after writing it (the checkout of `clone`), where
+    /// the marks would only take memory (two maps by path of every file).
+    #[must_use]
+    pub fn without_marks(mut self) -> Checker {
+        self.marks = false;
+        self
     }
 
     /// Makes room for `n` more [`Checker::note_uptodate`] calls.
     pub fn reserve_uptodate(&self, n: usize) {
+        if !self.marks {
+            return;
+        }
         self.uptodate.borrow_mut().reserve(n);
     }
 
@@ -564,6 +581,9 @@ impl Checker {
     /// keeps its blob, mode and stat data. Only for code that changes no
     /// work tree file behind the checker's back afterwards.
     pub fn note_uptodate(&self, entry: &Entry) {
+        if !self.marks {
+            return;
+        }
         self.uptodate
             .borrow_mut()
             .insert(entry.shared_path(), (entry.id, entry.mode.0, entry.stat));
@@ -581,6 +601,9 @@ impl Checker {
     /// has the `lstat` data recorded in it: a later content comparison
     /// with that data finds it unchanged without reading it.
     pub fn note_clean(&self, entry: &Entry) {
+        if !self.marks {
+            return;
+        }
         self.verified
             .borrow_mut()
             .insert(entry.path().to_vec(), (entry.id, entry.mode.0, entry.stat));

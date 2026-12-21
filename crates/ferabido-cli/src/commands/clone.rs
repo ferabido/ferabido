@@ -1613,7 +1613,9 @@ fn initial_checkout(
         .map_err(|e| Die::from_error(&e))?;
     let (old, old_mtime) = repo.read_index()?;
     let root = repo.setup.cwd.join(repo.work_tree()?);
-    let checker = repo.checker(old_mtime)?;
+    // Nothing compares the files with their entries after they are
+    // written.
+    let checker = repo.checker(old_mtime)?.without_marks();
     let wt = Worktree {
         root: &root,
         checker: &checker,
