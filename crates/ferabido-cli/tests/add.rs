@@ -462,3 +462,16 @@ fn deleted_attributes_in_index() {
         index_only_attributes(".gitattributes", true).git(["checkout", "--", "+f.txt", "d/+g.txt"]);
     fx.compare(["add", "-A"]).checks(STATE).run();
 }
+
+/// `--renormalize` with a tracked file deleted from the work tree.
+#[test]
+fn renormalize_deleted_file() {
+    each(
+        "",
+        &[
+            &["--renormalize", "."],
+            &["--renormalize", "-u"],
+            &["--renormalize", "a"],
+        ],
+    );
+}

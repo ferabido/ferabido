@@ -1139,6 +1139,15 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
             }
         }
         match status {
+            // --renormalize cleans every tracked file afresh: one that is
+            // gone is fatal, as in git.
+            Status::Deleted if renormalize => {
+                return Err(Die::Fatal(msg::unable_to_stat(
+                    &lossy(e.path()),
+                    // ENOENT
+                    &crate::global::strerror(&std::io::Error::from_raw_os_error(2)),
+                )));
+            }
             Status::Deleted if ignore_removal && !update => {}
             Status::Deleted if embedded.is_some() => {
                 let Some((full, head)) = embedded.take() else {
