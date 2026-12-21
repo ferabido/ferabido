@@ -1047,7 +1047,9 @@ fn build<S: ObjectSource + Sync + ?Sized>(
     // the caches of the threads that read them.
     let mut pending: Vec<u32> = Vec::new();
     let mut recent: Vec<RecentBits> = Vec::new();
-    const RELEASE_EVERY: usize = 64 * Children::CHUNK;
+    // Objects read for later between letting go of the pages of the
+    // packs: they are trees of all ages, spread over the pack.
+    const RELEASE_EVERY: usize = 8 * Children::CHUNK;
     let mut unreleased = 0;
     for c in selected {
         let mut bm = Bitmap::new();
@@ -1065,8 +1067,6 @@ fn build<S: ObjectSource + Sync + ?Sized>(
                 // together. The order of the walk does not matter: the
                 // bitmap gets the same bits.
                 Children::resolve_later(&pending, &mut stack, later, &mut recent)?;
-                // As when resolving up front: now and then the pages read
-                // through go.
                 unreleased += pending.len();
                 if unreleased >= RELEASE_EVERY {
                     (later.release)();
