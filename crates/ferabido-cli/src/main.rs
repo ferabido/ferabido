@@ -1047,6 +1047,20 @@ pub(crate) fn pack_memory_limited() {
     trim_code_pages();
 }
 
+/// The resident size from which [`trim_code_pages`] stops: the code it
+/// gives back is a few megabytes, under 1% of this.
+#[cfg(target_os = "linux")]
+const TRIM_UNTIL_RESIDENT: u64 = 1 << 30;
+
+/// The resident size of this process (0 if unknown).
+#[cfg(target_os = "linux")]
+fn resident_bytes() -> u64 {
+    std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .map_or(0, |pages| pages * 4096)
+}
+
 /// A thread gives the pages of the program's own code back every
 /// millisecond (see [`PACK_COMMANDS`]).
 #[cfg(target_os = "linux")]
@@ -1072,8 +1086,16 @@ pub(crate) fn trim_code_pages() {
                 );
                 let start = start & !(page - 1);
                 let end = end & !(page - 1);
-                loop {
+                for round in 0u64.. {
                     std::thread::sleep(std::time::Duration::from_millis(1));
+                    // Once the process holds a lot of memory (the packs of
+                    // a large repository), the few megabytes of code are
+                    // no longer worth the faults of reading them again
+                    // (cat-file --batch-check on winget-pkgs: 270,000
+                    // faults, 0.6 s).
+                    if round % 64 == 0 && resident_bytes() >= TRIM_UNTIL_RESIDENT {
+                        break;
+                    }
                     // SAFETY: the range is the executable's code: private,
                     // read-only and clean, so dropping its pages loses
                     // nothing, they are read from the file when next used.
