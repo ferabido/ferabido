@@ -886,7 +886,10 @@ const UNTRIMMED_COMMANDS: &[&str] = &["am", "cherry-pick", "merge", "rebase", "r
 /// Commands that touch little memory and end quickly: transparent huge
 /// pages only cost them time (each 2 MiB page is zeroed on first touch)
 /// and memory, while the commands that walk history gain from them
-/// (#952).
+/// (#952). `fetch` indexes a received pack as `index-pack` does, which
+/// runs without them too: a fetch with nothing new peaked at 24 MB with
+/// huge pages (git 7 MB), 17 MB without, in the same time, and a fetch of
+/// 6,000 commits of git.git took the same 4.1 s either way.
 #[cfg(target_os = "linux")]
 const SMALL_COMMANDS: &[&str] = &[
     "add",
@@ -900,6 +903,7 @@ const SMALL_COMMANDS: &[&str] = &[
     "diff-files",
     "diff-index",
     "fast-import",
+    "fetch",
     "for-each-ref",
     "grep",
     "hash-object",
