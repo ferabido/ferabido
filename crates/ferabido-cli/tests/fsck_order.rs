@@ -262,7 +262,7 @@ fn large_directories() {
         return;
     }
     for i in 0..300 {
-        fx = fx.write(&format!("d/f{i:03}"), format!("{i}\n"));
+        fx = fx.write(format!("d/f{i:03}"), format!("{i}\n"));
     }
     fx = fx.git(["add", "d"]).git(["commit", "-q", "-m", "d"]).tick();
     for i in 0..12 {
