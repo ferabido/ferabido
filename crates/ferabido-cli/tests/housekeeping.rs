@@ -1143,6 +1143,42 @@ diff ../g.out ../r.out && cat ../g.out
     assert!(out.contains("Nothing new to pack."));
 }
 
+/// `repack -ad` of a history whose trees change in every way the walk
+/// compares a tree with the one walked before under the same path:
+/// entries changed, added and removed, a file that becomes a tree of the
+/// same name, names that sort around a tree's implicit `/`, an old blob
+/// coming back under a new path and a gitlink. Pack and bitmap are git's
+/// byte for byte.
+#[test]
+fn repack_of_changing_trees_is_gits_byte_for_byte() {
+    let fx = fixture().git(["init", "-q"]);
+    if fx.is_skipped() {
+        return;
+    }
+    let script = r#"
+t=1700000000
+cm() { t=$((t + 60)); GIT_AUTHOR_DATE="@$t +0000" GIT_COMMITTER_DATE="@$t +0000" "$GIT" commit -q -m "$1"; }
+c() { "$GIT" add -A && cm "$1"; }
+mkdir -p d/e && for i in 1 2 3 4 5; do echo $i >d/f$i; echo $i >d/e/g$i; done
+echo a >a && echo b >a.b && echo c >a-c && c one
+echo 2 >d/f2 && echo new >d/f6 && rm d/f4 && c two
+rm a && mkdir a && echo in >a/x && c three
+echo 1 >d/e/new && echo 3 >d/f3 && c four
+rm -r a && echo a >a && echo a >d/e/g9 && c five
+"$GIT" update-index --add --cacheinfo 160000,$("$GIT" rev-parse HEAD),sub && cm six
+echo 4 >d/f4 && rm -r d/e && "$GIT" add d && cm seven
+"$GIT" checkout -q -b side HEAD~3 && echo side >d/s && c side
+"$GIT" checkout -q - && "$GIT" merge -q --no-edit side
+"$GIT" clone -q --bare . ../g.git && cp -r ../g.git ../r.git
+"$GIT" -C ../g.git repack -adq
+"$FERABIDO" -C ../r.git repack -adq
+for f in ../g.git/objects/pack/*; do cmp "$f" "../r.git/objects/pack/${f##*/}"; done
+ls ../r.git/objects/pack | sed 's/pack-[0-9a-f]*/pack-X/'
+"#;
+    let out = sh(&fx, script);
+    assert!(out.contains("pack-X.bitmap"), "{out}");
+}
+
 /// The packs of a MIDX in `objects/pack`: per pack the number of objects
 /// the MIDX takes from it (`c` for a cruft pack), sorted, and whether a
 /// MIDX bitmap exists.

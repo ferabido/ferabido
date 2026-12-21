@@ -538,6 +538,62 @@ pub struct Walk<'a> {
     /// The paths index blobs are found under, for the order of
     /// the delta search.
     tip_names: std::collections::HashMap<ObjectId, Vec<u8>>,
+    /// Per path, the content of the tree walked completely last under it
+    /// (see [`Walk::walk_tree`]).
+    last_at_path: HashMap<Vec<u8>, Vec<u8>>,
+}
+
+/// A tree being walked by [`Walk::walk_tree`].
+struct Frame {
+    tree: ObjectId,
+    data: Vec<u8>,
+    pos: usize,
+    prefix: u32,
+    path: Vec<u8>,
+    prev: Option<Vec<u8>>,
+    ppos: usize,
+}
+
+/// The length of the first entry of `data`, content of a tree that was
+/// parsed before (`None` at the end).
+fn entry_len(data: &[u8], hash_len: usize) -> Option<usize> {
+    let nul = memchr::memchr(0, data)?;
+    let len = nul + 1 + hash_len;
+    (len <= data.len()).then_some(len)
+}
+
+/// The position of the first entry from `pos` on in `prev` (a tree parsed
+/// before) that does not sort before the entry `name` (a tree when
+/// `is_tree`), past that entry too when it has the same name: tree order
+/// compares names as if those of trees ended in `/`.
+fn skip_before(prev: &[u8], mut pos: usize, name: &[u8], is_tree: bool, hash_len: usize) -> usize {
+    while let Some(len) = entry_len(&prev[pos..], hash_len) {
+        let head = &prev[pos..pos + len - 1 - hash_len];
+        let Some(sp) = memchr::memchr(b' ', head) else {
+            return prev.len();
+        };
+        let (mode, other) = (&head[..sp], &head[sp + 1..]);
+        let other_tree = matches!(mode, b"40000" | b"040000");
+        match tree_order(other, other_tree, name, is_tree) {
+            std::cmp::Ordering::Less => pos += len,
+            std::cmp::Ordering::Equal => return pos + len,
+            std::cmp::Ordering::Greater => return pos,
+        }
+    }
+    prev.len()
+}
+
+/// Tree order of two entry names: as if the names of trees ended in `/`.
+fn tree_order(a: &[u8], a_tree: bool, b: &[u8], b_tree: bool) -> std::cmp::Ordering {
+    let n = a.len().min(b.len());
+    a[..n].cmp(&b[..n]).then_with(|| {
+        let end = |s: &[u8], tree: bool| match s.get(n) {
+            Some(&c) => c,
+            None if tree => b'/',
+            None => 0,
+        };
+        end(a, a_tree).cmp(&end(b, b_tree))
+    })
 }
 
 impl<'a> Walk<'a> {
@@ -557,6 +613,7 @@ impl<'a> Walk<'a> {
             reads: std::cell::Cell::new(0),
             unnamed: Default::default(),
             tip_names: Default::default(),
+            last_at_path: HashMap::new(),
         }
     }
 
@@ -792,6 +849,7 @@ impl<'a> Walk<'a> {
         for (t, lenient) in commit_trees {
             self.walk_tree(t, b"", lenient, true)?;
         }
+        self.last_at_path = HashMap::new();
         self.release_pages();
         Ok(())
     }
@@ -826,39 +884,67 @@ impl<'a> Walk<'a> {
         // Entries are listed with the hash of their name, which orders the
         // delta search (`git repack` packs with names too), and with the
         // bitmap name hash of their path. Per tree: its id, content, how
-        // far it is walked, and the bitmap name hash of its path
-        // continued by `/` (0 for a root tree).
-        let mut stack = vec![(
-            root,
+        // far it is walked, the bitmap name hash of its path continued by
+        // `/` (0 for a root tree), its path, and the tree walked last
+        // under that path with how far it is compared.
+        let prev = self.last_at_path.remove(&b""[..]);
+        let mut stack = vec![Frame {
+            tree: root,
             data,
-            0usize,
-            if name.is_empty() {
+            pos: 0,
+            prefix: if name.is_empty() {
                 0
             } else {
                 name_hash_v1_continue(root_hash, b"/")
             },
-        )];
-        while let Some((tree, data, pos, prefix)) = stack.last_mut() {
-            let mut iter = TreeIter::new(self.hash, &data[*pos..]);
+            path: Vec::new(),
+            prev,
+            ppos: 0,
+        }];
+        let hash_len = self.hash.byte_len();
+        while let Some(f) = stack.last_mut() {
+            if f.pos == f.data.len() {
+                let f = stack.pop().expect("a frame");
+                self.last_at_path.insert(f.path, f.data);
+                continue;
+            }
+            // An entry the tree walked last under the same path has too
+            // is marked already: that tree was walked completely. Most
+            // entries of a new version of a tree are such, and comparing
+            // them with the old version costs less than looking them up.
+            // (Not while marking may still change names or exactness.)
+            let shortcut = self.unnamed.is_empty() && (!of_commit || self.foreign.is_empty());
+            if shortcut
+                && let Some(prev) = &f.prev
+                && let Some(len) = entry_len(&prev[f.ppos..], hash_len)
+                && f.data[f.pos..].get(..len) == Some(&prev[f.ppos..f.ppos + len])
+            {
+                f.pos += len;
+                f.ppos += len;
+                continue;
+            }
+            let mut iter = TreeIter::new(self.hash, &f.data[f.pos..]);
             let Some(entry) = iter.next() else {
                 stack.pop();
                 continue;
             };
-            *pos = data.len() - iter.rest().len();
+            f.pos = f.data.len() - iter.rest().len();
             let Ok(e) = entry else {
                 if lenient {
                     stack.pop();
                     continue;
                 }
-                return Err(Error::fatal(msg::bad_object(&tree.to_hex())));
+                return Err(Error::fatal(msg::bad_object(&f.tree.to_hex())));
             };
-            let is_tree = match e.mode_bits & 0o170000 {
-                0o160000 => continue,
-                0o040000 => true,
-                _ => false,
-            };
+            let is_tree = e.mode_bits & 0o170000 == 0o040000;
+            if let Some(prev) = &f.prev {
+                f.ppos = skip_before(prev, f.ppos, e.name, is_tree, hash_len);
+            }
+            if e.mode_bits & 0o170000 == 0o160000 {
+                continue;
+            }
             let oid = e.oid;
-            let name_hash = name_hash_v1_continue(*prefix, e.name);
+            let name_hash = name_hash_v1_continue(f.prefix, e.name);
             if !self.seen.insert(oid) {
                 self.met_seen(&oid, of_commit);
                 if let Some(i) = self.unnamed.remove(&oid) {
@@ -874,11 +960,26 @@ impl<'a> Walk<'a> {
                 self.list_named(oid, ObjectKind::Blob, name_hash, full);
                 continue;
             }
+            let mut path = Vec::with_capacity(f.path.len() + 1 + e.name.len());
+            path.extend_from_slice(&f.path);
+            if !path.is_empty() {
+                path.push(b'/');
+            }
+            path.extend_from_slice(e.name);
             let Some(sub) = self.read_tree(oid, lenient)? else {
                 continue;
             };
             self.list_tree(oid, name_hash, full, of_commit);
-            stack.push((oid, sub, 0, name_hash_v1_continue(name_hash, b"/")));
+            let prev = self.last_at_path.remove(&path[..]);
+            stack.push(Frame {
+                tree: oid,
+                data: sub,
+                pos: 0,
+                prefix: name_hash_v1_continue(name_hash, b"/"),
+                path,
+                prev,
+                ppos: 0,
+            });
         }
         Ok(())
     }
@@ -988,5 +1089,49 @@ fn walk_named(
             walk_named(odb, index, listed, named, entry.oid, path);
         }
         path.truncate(keep);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    fn entry(mode: &str, name: &str, id: u8) -> Vec<u8> {
+        let mut v = format!("{mode} {name}\0").into_bytes();
+        v.extend([id; 20]);
+        v
+    }
+
+    #[test]
+    fn tree_order_puts_a_slash_after_tree_names() {
+        assert_eq!(tree_order(b"a", false, b"a", false), Ordering::Equal);
+        assert_eq!(tree_order(b"a", true, b"a", true), Ordering::Equal);
+        // "a" < "a-c" < "a.b" < "a/" < "a0"
+        assert_eq!(tree_order(b"a", false, b"a-c", false), Ordering::Less);
+        assert_eq!(tree_order(b"a.b", false, b"a", true), Ordering::Less);
+        assert_eq!(tree_order(b"a", true, b"a0", false), Ordering::Less);
+        assert_eq!(tree_order(b"a", true, b"a", false), Ordering::Greater);
+    }
+
+    #[test]
+    fn skip_before_stops_at_or_past_the_name() {
+        let entries = [
+            entry("100644", "a", 1),
+            entry("100644", "a.b", 2),
+            entry("40000", "d", 3),
+            entry("100644", "z", 4),
+        ];
+        let prev: Vec<u8> = entries.concat();
+        let len = |n: usize| -> usize { entries[..n].iter().map(Vec::len).sum() };
+        // Same name and kind: past it.
+        assert_eq!(skip_before(&prev, 0, b"a.b", false, 20), len(2));
+        // A file "d" sorts before the tree "d": stop at the tree.
+        assert_eq!(skip_before(&prev, 0, b"d", false, 20), len(2));
+        assert_eq!(skip_before(&prev, 0, b"d", true, 20), len(3));
+        assert_eq!(skip_before(&prev, len(1), b"b", false, 20), len(2));
+        assert_eq!(skip_before(&prev, 0, b"zz", false, 20), prev.len());
+        assert_eq!(entry_len(&prev[len(1)..], 20), Some(entries[1].len()));
+        assert_eq!(entry_len(&prev[prev.len()..], 20), None);
     }
 }
