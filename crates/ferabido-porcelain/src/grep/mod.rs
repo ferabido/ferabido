@@ -315,6 +315,9 @@ pub fn search<'d>(
 /// `search(..).into_found()`.
 #[must_use]
 pub fn search_found(m: &Matcher, data: &[u8], max_count: Option<usize>, after: usize) -> Found {
+    if m.can_locate() {
+        return search_located(m, data, max_count, after);
+    }
     if m.looks_ahead() || m.rules_out(data) {
         return search(m, data, max_count, after).into_found();
     }
@@ -349,6 +352,65 @@ pub fn search_found(m: &Matcher, data: &[u8], max_count: Option<usize>, after: u
     if hits.iter().any(|h| !h) {
         count = 0;
         selected.iter_mut().for_each(|s| *s = false);
+    }
+    Found {
+        selected,
+        count,
+        error: m.take_error(),
+    }
+}
+
+/// [`search_found`] when the selectable lines can be found by searching
+/// the whole file ([`Matcher::can_locate`]): only the lines a match
+/// lands in are tried, not every line (a file of many lines and few
+/// matches costs one search instead of one a line). The same result.
+fn search_located(m: &Matcher, data: &[u8], max_count: Option<usize>, after: usize) -> Found {
+    let Some(first) = m.locate(data, 0) else {
+        // No match anywhere: ruled out, as [`search`] has it.
+        return Found {
+            selected: Vec::new(),
+            count: 0,
+            error: m.take_error(),
+        };
+    };
+    let max = max_count.unwrap_or(usize::MAX);
+    let newlines = memchr::memchr_iter(b'\n', data).count();
+    let lines = newlines + usize::from(!data.is_empty() && !data.ends_with(b"\n"));
+    let mut selected = vec![false; lines];
+    let mut count = 0;
+    // `start` is the start of line `line`.
+    let (mut start, mut line) = (0, 0);
+    let mut next = Some(first);
+    while start < data.len() && count < max {
+        let Some(at) = next
+            .take()
+            .or_else(|| m.locate(data, start))
+            .filter(|&at| at < data.len())
+        else {
+            break;
+        };
+        // The line `at` lands in (a match may start at its newline).
+        let from = memchr::memrchr(b'\n', &data[start..at]).map_or(start, |i| start + i + 1);
+        line += memchr::memchr_iter(b'\n', &data[start..from]).count();
+        let end = memchr::memchr(b'\n', &data[at..]).map_or(data.len(), |i| at + i);
+        let l = &data[from..end];
+        let last = end + 1 >= data.len();
+        let prev = line.checked_sub(1).map(|p| selected[p]);
+        let empty_tail = last && l.is_empty() && !m.selects_empty_tail(prev);
+        if !empty_tail && m.matches(l) {
+            selected[line] = true;
+            count += 1;
+        }
+        start = end + 1;
+        line += 1;
+    }
+    let looks_ahead = match selected.iter().rposition(|s| *s) {
+        Some(l) => selected.len() - 1 > l + after,
+        None => !selected.is_empty(),
+    };
+    if m.selects_eof_line() && count < max && data.ends_with(b"\n") && looks_ahead {
+        selected.push(true);
+        count += 1;
     }
     Found {
         selected,
@@ -605,6 +667,66 @@ mod tests {
                             (got.selected, got.count),
                             (want.selected, want.count),
                             "{pats:?} {data:?} {max:?} {after}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The search that only tries the lines a match lands in decides as
+    /// the line by line one: anchors, `-w`, `-i`, classes that match a
+    /// newline, several patterns, `--and`.
+    #[test]
+    fn located_search_decides_as_search_does() {
+        let datas: [&[u8]; 8] = [
+            b"",
+            b"\n\n",
+            b"ab\nb a\nxab\n",
+            b"a\n\nab\nAB\n a b\n",
+            b"cab\nab_\n(ab)\nab",
+            b"b\na\n\nb\n",
+            b"x\ny\n",
+            b"\nab\n\n",
+        ];
+        let cases: &[(&[&str], Syntax, bool, bool)] = &[
+            (&["ab"], Syntax::Fixed, false, false),
+            (&["ab"], Syntax::Fixed, true, false),
+            (&["ab"], Syntax::Basic, false, true),
+            (&["^ab"], Syntax::Basic, false, false),
+            (&["b$"], Syntax::Basic, false, false),
+            (&["^$"], Syntax::Basic, false, false),
+            (&["[^a]"], Syntax::Basic, false, false),
+            (&["a[^x]*b"], Syntax::Basic, false, false),
+            (&["a[[:space:]]*b"], Syntax::Extended, false, false),
+            (&["b", "x"], Syntax::Extended, false, false),
+            (&["a", "--and", "b"], Syntax::Extended, false, false),
+            (&["y*"], Syntax::Extended, false, false),
+        ];
+        for &(pats, syn, icase, word) in cases {
+            let tokens: Vec<Token> = pats
+                .iter()
+                .map(|p| match *p {
+                    "--and" => Token::And,
+                    p => Token::Pattern(p.to_string()),
+                })
+                .collect();
+            let (e, atoms) = parse(&tokens).unwrap();
+            let atoms = atoms
+                .iter()
+                .map(|p| Atom::new(p, syn, icase, word, false).unwrap())
+                .collect();
+            let m = Matcher::new(e, atoms, false, false);
+            assert!(m.can_locate(), "{pats:?}");
+            for data in datas {
+                for max in [None, Some(1)] {
+                    for after in [0, 1] {
+                        let want = search(&m, data, max, after).into_found();
+                        let got = search_found(&m, data, max, after);
+                        assert_eq!(
+                            (got.selected, got.count),
+                            (want.selected, want.count),
+                            "{pats:?} {syn:?} i={icase} w={word} {data:?} {max:?} {after}"
                         );
                     }
                 }

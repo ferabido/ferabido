@@ -702,6 +702,19 @@ impl Atom {
         }
     }
 
+    /// The start of the leftmost match in `buf` (a whole file, `^` and `$`
+    /// matching at line ends) at or after `from`: every line from `from`
+    /// on that matches (also with `-w`) holds a match starting at or
+    /// before its own, so the lines before the one this lands in do not
+    /// match. `None` when there is none; `Some(None)` when this pattern
+    /// cannot be searched that way (the backtracking engines).
+    pub fn locate(&self, buf: &[u8], from: usize) -> Option<Option<usize>> {
+        match &self.engine {
+            Engine::Automaton { whole, .. } => Some(whole.find_at(buf, from).map(|m| m.start())),
+            _ => None,
+        }
+    }
+
     /// Whether the pattern may match some line of `buf` (no false
     /// negatives).
     pub fn may_match_buffer(&self, buf: &[u8]) -> bool {
@@ -1011,6 +1024,32 @@ impl Matcher {
     /// anywhere and the expression only selects lines with matches.
     pub fn rules_out(&self, buf: &[u8]) -> bool {
         !self.invert && !self.has_not && !self.atoms.iter().any(|a| a.may_match_buffer(buf))
+    }
+
+    /// Whether the lines that can be selected can be found with
+    /// [`Matcher::locate`] instead of trying every line: only lines with
+    /// a match are selected (no `-v`, `--not`, `--all-match`, nor git's
+    /// look-ahead) and every pattern runs on the `regex` automata.
+    #[must_use]
+    pub fn can_locate(&self) -> bool {
+        !self.invert
+            && !self.has_not
+            && self.terms.is_none()
+            && !self.look_ahead
+            && self
+                .atoms
+                .iter()
+                .all(|a| matches!(a.engine, Engine::Automaton { .. }))
+    }
+
+    /// With [`Matcher::can_locate`]: the earliest start of a match of any
+    /// pattern in `buf` at or after `from` (see [`Atom::locate`]): no line
+    /// before the one it lands in, from `from` on, can be selected.
+    pub fn locate(&self, buf: &[u8], from: usize) -> Option<usize> {
+        self.atoms
+            .iter()
+            .filter_map(|a| a.locate(buf, from).flatten())
+            .min()
     }
 
     /// Whether git looks ahead for the next line that can match in the
