@@ -190,6 +190,15 @@ impl Pack {
         }
     }
 
+    /// [`Pack::release_pages`] for the whole pages within the bytes
+    /// `start..end` of the `.pack` file: for a pass that is done with a
+    /// part of the pack.
+    pub fn release_range(&self, start: u64, end: u64) {
+        if let Some(Ok(d)) = self.data.get() {
+            d.release_range(start, end);
+        }
+    }
+
     /// The index.
     pub fn index(&self) -> &PackIndex {
         &self.index

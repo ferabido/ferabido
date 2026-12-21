@@ -70,6 +70,11 @@ impl PackData {
         self.data.release();
     }
 
+    /// [`PackData::release_pages`] for the bytes `start..end`.
+    pub(crate) fn release_range(&self, start: u64, end: u64) {
+        self.data.release_range(start, end);
+    }
+
     /// Open the pack at `path` and check its header.
     pub fn open(path: impl AsRef<Path>, kind: HashKind) -> Result<PackData, Error> {
         let path = path.as_ref();

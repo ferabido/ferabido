@@ -257,6 +257,27 @@ impl FileData {
         }
     }
 
+    /// [`FileData::release`] for the whole pages within `start..end`.
+    pub(crate) fn release_range(&self, start: u64, end: u64) {
+        #[cfg(unix)]
+        if let FileData::Mapped(m, _) = self {
+            let start = start.div_ceil(PAGE) * PAGE;
+            let end = end.min(m.len() as u64) / PAGE * PAGE;
+            if start < end {
+                // SAFETY: as in `release`.
+                let _ = unsafe {
+                    m.unchecked_advise_range(
+                        memmap2::UncheckedAdvice::DontNeed,
+                        start as usize,
+                        (end - start) as usize,
+                    )
+                };
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (start, end);
+    }
+
     /// Record that the bytes `start..end` are about to be read: with a
     /// `core.packedGitLimit` the pages of the least recently read windows
     /// are given back (see [`set_policy`]).
