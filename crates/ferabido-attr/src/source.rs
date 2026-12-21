@@ -99,8 +99,12 @@ pub fn snapshot(index: &Index, objects: &dyn ObjectReader) -> HashMap<Vec<u8>, V
     let mut out = HashMap::new();
     for e in index.entries() {
         let p = e.path();
-        let name = p.rsplit(|&b| b == b'/').next().unwrap_or(p);
-        if name != b".gitattributes" || e.stage() != Stage::MERGED || !e.mode.is_file() {
+        // `.gitattributes` as the whole name (a cheap test first: this
+        // runs over every entry of the index).
+        let named = p
+            .strip_suffix(b".gitattributes")
+            .is_some_and(|dir| dir.is_empty() || dir.ends_with(b"/"));
+        if !named || e.stage() != Stage::MERGED || !e.mode.is_file() {
             continue;
         }
         if let Some(data) = objects.blob(&e.id) {

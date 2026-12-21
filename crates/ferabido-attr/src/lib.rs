@@ -139,6 +139,8 @@ pub struct Attributes<'a> {
     source: Source<'a>,
     icase: bool,
     warnings: Vec<String>,
+    /// [`Attributes::sorted_lookups`]: directories left are forgotten.
+    sorted: bool,
 }
 
 impl<'a> Attributes<'a> {
@@ -160,6 +162,7 @@ impl<'a> Attributes<'a> {
             source,
             icase: opts.ignore_case,
             warnings: Vec::new(),
+            sorted: false,
         };
         let binary = a.id(b"binary");
         let expansion = [b"diff".as_slice(), b"merge", b"text"]
@@ -192,6 +195,16 @@ impl<'a> Attributes<'a> {
             self.outer.push(old);
         }
         self.info = Some(f);
+    }
+
+    /// Promises that the paths looked up from now on come in sorted
+    /// order (as in the index), so a directory once left is not looked
+    /// into again: what is known about it is dropped then, instead of
+    /// being kept for the rest of the run (a work tree with 240,000
+    /// directories made that 20 MB). A path out of order is still looked
+    /// up right, its directories' files are read again.
+    pub fn sorted_lookups(&mut self) {
+        self.sorted = true;
     }
 
     /// The id of the attribute `name`, registering it if it is new.
@@ -278,8 +291,11 @@ impl<'a> Attributes<'a> {
             .zip(&self.stack_dir)
             .take_while(|(a, b)| a == b)
             .count();
-        while self.stack.last().is_some_and(|&(end, _)| end > common) {
+        while let Some(&(end, _)) = self.stack.last().filter(|&&(end, _)| end > common) {
             self.stack.pop();
+            if self.sorted {
+                self.per_dir.remove(&self.stack_dir[..end]);
+            }
         }
         let from = self.stack.last().map_or(0, |&(end, _)| end);
         for i in from..dir_len {
