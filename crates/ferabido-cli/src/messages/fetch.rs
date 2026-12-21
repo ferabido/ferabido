@@ -158,3 +158,15 @@ pub fn fetching_submodule(path: &str, at_commit: Option<&str>) -> String {
 /// after a tab.
 pub const SUBMODULE_ERRORS: &str = "Errors during submodule fetch:";
 pub const HELP_FILTER: &str = "object filtering";
+
+/// A `fetch.recurseSubmodules` (from `.gitmodules`) or
+/// `submodule.<name>.fetchRecurseSubmodules` (from the configuration,
+/// spelled so) that is no recursion mode.
+pub fn bad_recurse_setting(key: &str, value: &str) -> String {
+    format!("bad {key} argument: {value}")
+}
+
+/// The superproject's `.gitmodules` cannot be read (a directory).
+pub fn gitmodules_unreadable(path: &str, err: &str) -> String {
+    format!("warning: unable to access '{path}': {err}")
+}

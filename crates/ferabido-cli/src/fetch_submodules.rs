@@ -73,7 +73,8 @@ fn mode_name(m: FetchRecurse) -> &'static str {
     }
 }
 
-/// `fetch.recurseSubmodules`, else `submodule.recurse`.
+/// `fetch.recurseSubmodules`, else `submodule.recurse` (`false` is `no`,
+/// as git has it).
 pub(crate) fn configured(config: &ConfigSet) -> Option<FetchRecurse> {
     if let Some(e) = config.get("fetch.recursesubmodules") {
         if let Some(m) =
@@ -82,7 +83,248 @@ pub(crate) fn configured(config: &ConfigSet) -> Option<FetchRecurse> {
             return Some(m);
         }
     }
-    ferabido_submodule::settings::recurse(config).then_some(FetchRecurse::Yes)
+    match config.bool("submodule.recurse") {
+        Ok(Some(true)) => Some(FetchRecurse::Yes),
+        Ok(Some(false)) => Some(FetchRecurse::No),
+        _ => None,
+    }
+}
+
+/// Where the superproject's `.gitmodules` was read from.
+enum GitmodulesOrigin {
+    /// The work tree's file (absolute path, as git prints it).
+    File(PathBuf),
+    /// The blob of the index or of `HEAD`.
+    Blob(ObjectId),
+}
+
+/// What `fetch` reads of the superproject's `.gitmodules` before it
+/// fetches; the rest is read after the fetch ([`fetch`]).
+///
+/// Observed with git 2.56 (`.gitmodules` from the work tree, else the
+/// index, else `HEAD`):
+///
+/// - nothing is read when recursion is off before `.gitmodules` is
+///   consulted (`--no-recurse-submodules`, `fetch.recurseSubmodules`
+///   false, `submodule.recurse` false);
+/// - `fetch.recurseSubmodules` and `submodule.fetchJobs` count from
+///   `.gitmodules` when the configuration does not set them; a bad value
+///   is fatal before anything is fetched (`fetch.recurseSubmodules` only
+///   when neither the command line nor the configuration decides);
+/// - a `.gitmodules` that is a directory is warned about (each time it is
+///   read) and counts as empty; a symbolic link counts as empty;
+/// - a syntax error is fatal in the work tree's file, an error (keeping
+///   what came before it) in a blob;
+/// - after the fetch the submodule entries are read, and a bad value of
+///   any of them (`fetchRecurseSubmodules = bogus`) is fatal, also when
+///   no submodule exists or the index has none.
+pub struct Prepared {
+    index: IndexRead,
+    data: Option<(Vec<u8>, GitmodulesOrigin)>,
+    /// `unable to access '<path>': Is a directory`.
+    unreadable: Option<String>,
+    /// `fetch.recurseSubmodules` from `.gitmodules`.
+    recurse: Option<FetchRecurse>,
+    /// `submodule.fetchJobs` from `.gitmodules`.
+    jobs: Option<i64>,
+}
+
+impl GitmodulesOrigin {
+    fn describe(&self) -> String {
+        match self {
+            GitmodulesOrigin::File(p) => format!("file {}", p.display()),
+            GitmodulesOrigin::Blob(id) => format!("blob {}", id.to_hex()),
+        }
+    }
+}
+
+/// `data` up to a syntax error: the error's text and the part before
+/// the line it is on.
+fn before_syntax_error<'d>(
+    data: &'d [u8],
+    origin: &GitmodulesOrigin,
+) -> (&'d [u8], Option<String>) {
+    match ferabido_config::parse::File::parse(data.to_vec()) {
+        Ok(_) => (data, None),
+        Err(e) => {
+            let mut start = 0;
+            for _ in 1..e.line {
+                match data[start..].iter().position(|&b| b == b'\n') {
+                    Some(i) => start += i + 1,
+                    None => break,
+                }
+            }
+            let text = crate::messages::config::bad_config_line(e.line, &origin.describe());
+            (&data[..start], Some(text))
+        }
+    }
+}
+
+/// Reads `.gitmodules` for a fetch recursing as `cli` says (see
+/// [`Prepared`]); `None` when recursion is off and nothing is read.
+///
+/// # Errors
+/// A bad `fetch.recurseSubmodules` or `submodule.fetchJobs` in
+/// `.gitmodules`, a syntax error in the work tree's file.
+pub fn prepare(repo: &Repo, cli: Option<FetchRecurse>) -> Result<Option<Prepared>, crate::Die> {
+    use crate::Die;
+    let config = &repo.config;
+    let decided = cli.or_else(|| configured(config));
+    if decided == Some(FetchRecurse::No) {
+        return Ok(None);
+    }
+    let index = IndexRead::new(repo);
+    let mut unreadable = None;
+    let mut data = None;
+    let in_work_tree = match repo.setup.work_tree.as_ref() {
+        Some(wt) => {
+            let file = repo.setup.cwd.join(wt).join(ferabido_submodule::GITMODULES);
+            let file = std::path::absolute(&file).unwrap_or(file);
+            match std::fs::symlink_metadata(&file) {
+                Ok(m) if m.is_file() => {
+                    if let Ok(d) = std::fs::read(&file) {
+                        data = Some((d, GitmodulesOrigin::File(file)));
+                    }
+                    true
+                }
+                Ok(m) => {
+                    if m.is_dir() {
+                        let e = std::io::Error::from_raw_os_error(21); // EISDIR
+                        unreadable = Some(msg::gitmodules_unreadable(
+                            &file.display().to_string(),
+                            &crate::global::strerror(&e),
+                        ));
+                    }
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        None => false,
+    };
+    if !in_work_tree {
+        let staged = index.get().map(|i| i.entries_for_path(b".gitmodules"));
+        if staged
+            .as_ref()
+            .is_some_and(|s| s.iter().any(|e| e.stage().is_conflict()))
+        {
+            // Not read while it has a merge conflict.
+        } else if let Some(id) = staged.and_then(|s| s.first().map(|e| e.id)) {
+            if let Some(ferabido_object::Object::Blob(b)) = repo.read_object(&id) {
+                data = Some((b.data, GitmodulesOrigin::Blob(id)));
+            }
+        } else if let Some((d, id)) = ferabido_porcelain::submodule::head_gitmodules(repo) {
+            data = Some((d, GitmodulesOrigin::Blob(id)));
+        }
+    }
+    let mut prepared = Prepared {
+        index,
+        data,
+        unreadable,
+        recurse: None,
+        jobs: None,
+    };
+    if let Some(w) = &prepared.unreadable {
+        eprintln!("{w}");
+    }
+    let Some((all, origin)) = &prepared.data else {
+        return Ok(Some(prepared));
+    };
+    let (part, error) = before_syntax_error(all, origin);
+    if let Some(text) = error {
+        match origin {
+            GitmodulesOrigin::File(_) => return Err(Die::Fatal(text)),
+            GitmodulesOrigin::Blob(_) => crate::messages::print_error(&text),
+        }
+    }
+    let config_origin = match origin {
+        GitmodulesOrigin::File(p) => ferabido_config::Origin::File(p.clone()),
+        GitmodulesOrigin::Blob(id) => ferabido_config::Origin::Blob(id.to_hex().into()),
+    };
+    let Ok(gm) =
+        ferabido_config::parse_bytes(part, config_origin, ferabido_config::Scope::Submodule)
+    else {
+        return Ok(Some(prepared));
+    };
+    if config.get("submodule.fetchjobs").is_none() {
+        prepared.jobs = gm
+            .int("submodule.fetchjobs")
+            .map_err(|e| Die::Fatal(e.to_string()))?;
+    }
+    if decided.is_none() {
+        if let Some(e) = gm.get("fetch.recursesubmodules") {
+            let v = e.value.as_deref().map(|v| v.as_ref());
+            prepared.recurse =
+                Some(ferabido_submodule::parse_fetch_recurse(v).ok_or_else(|| {
+                    Die::Fatal(msg::bad_recurse_setting(
+                        "fetch.recursesubmodules",
+                        &String::from_utf8_lossy(v.unwrap_or_default()),
+                    ))
+                })?);
+        }
+    }
+    Ok(Some(prepared))
+}
+
+impl Prepared {
+    /// The submodules of `.gitmodules`, read strictly (see [`Prepared`]).
+    fn gitmodules(&self) -> Result<Gitmodules, crate::Die> {
+        if let Some(w) = &self.unreadable {
+            eprintln!("{w}");
+        }
+        let Some((all, origin)) = &self.data else {
+            return Ok(Gitmodules::default());
+        };
+        let (data, parse_origin) = match origin {
+            GitmodulesOrigin::File(p) => (&all[..], Origin::File(p.to_string_lossy().into_owned())),
+            GitmodulesOrigin::Blob(id) => {
+                let (part, error) = before_syntax_error(all, origin);
+                if let Some(text) = error {
+                    crate::messages::print_error(&text);
+                }
+                (part, Origin::Blob(id.to_hex()))
+            }
+        };
+        match Gitmodules::parse(data, &parse_origin, Mode::Current) {
+            Ok((gm, diags)) => {
+                crate::submodules::print_diagnostics(&diags);
+                Ok(gm)
+            }
+            Err(e) => {
+                crate::submodules::print_diagnostics(&e.diagnostics);
+                Err(crate::Die::Fatal(e.fatal))
+            }
+        }
+    }
+}
+
+/// `submodule.<name>.fetchRecurseSubmodules` from the configuration; a
+/// value git cannot use is fatal.
+fn configured_for(config: &ConfigSet, name: &[u8]) -> Result<Option<FetchRecurse>, crate::Die> {
+    let mut key = b"submodule.".to_vec();
+    key.extend_from_slice(name);
+    key.extend_from_slice(b".fetchrecursesubmodules");
+    let Some(e) = config.get(&key) else {
+        return Ok(None);
+    };
+    let shown = format!(
+        "submodule.{}.fetchRecurseSubmodules",
+        String::from_utf8_lossy(name)
+    );
+    let Some(v) = e.value.as_deref() else {
+        crate::messages::print_error(&crate::messages::fetch::missing_value(&shown));
+        return Err(crate::Die::Fatal(crate::revisions::unable_to_parse(
+            &shown, e,
+        )));
+    };
+    ferabido_submodule::parse_fetch_recurse(Some(v.as_ref()))
+        .map(Some)
+        .ok_or_else(|| {
+            crate::Die::Fatal(msg::bad_recurse_setting(
+                &shown,
+                &String::from_utf8_lossy(v.as_ref()),
+            ))
+        })
 }
 
 /// A submodule whose gitlink changed in fetched commits.
@@ -326,10 +568,8 @@ struct Task {
 /// Whether a submodule is configured in `.gitmodules` (of the work tree,
 /// the index or `HEAD`) or a submodule repository lives in
 /// `$GIT_DIR/modules`: only then can new commits change one that matters.
-fn may_have_submodules(repo: &Repo, index: &IndexRead) -> bool {
-    let configured = ferabido_porcelain::submodule::read_gitmodules(repo, index.get())
-        .map_or(true, |(gm, _)| !gm.is_empty());
-    configured
+fn may_have_submodules(repo: &Repo, gm: &Gitmodules) -> bool {
+    !gm.is_empty()
         || std::fs::read_dir(repo.setup.git_dir.join("modules"))
             .is_ok_and(|mut d| d.next().is_some())
 }
@@ -368,20 +608,42 @@ impl IndexRead {
 /// Fetch the submodules after the superproject fetched `new` (the refs
 /// were `old` before). Returns the exit code contribution (1 when a
 /// submodule fetch failed).
-pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) -> i32 {
+/// `prepared` is what [`prepare`] read before the fetch (`None`: nothing
+/// to do).
+///
+/// # Errors
+/// A `.gitmodules` or `submodule.<name>.fetchRecurseSubmodules` git
+/// cannot use (see [`Prepared`]).
+pub fn fetch(
+    repo: &Repo,
+    opts: &Options,
+    prepared: Option<&Prepared>,
+    old: &[ObjectId],
+    new: &[ObjectId],
+) -> Result<i32, crate::Die> {
+    let Some(prepared) = prepared else {
+        return Ok(0);
+    };
     if opts.cli == Some(FetchRecurse::No) {
-        return 0;
+        return Ok(0);
     }
     let config = &repo.config;
     let fallback = configured(config)
+        .or(prepared.recurse)
         .or(opts.default)
         .unwrap_or(FetchRecurse::OnDemand);
+    // Without a command line, recursion turned off by the configuration
+    // (or `.gitmodules`) is off for every submodule.
+    if opts.cli.is_none() && fallback == FetchRecurse::No {
+        return Ok(0);
+    }
+    let gm = prepared.gitmodules()?;
     let objects = Objects::open(&repo.setup);
     // As git: no history walk when no submodule is configured and none
     // was absorbed into $GIT_DIR/modules (a fetch of a large repository
     // without submodules spent seconds diffing the new commits).
-    let index = IndexRead::new(repo);
-    let changed = if may_have_submodules(repo, &index) {
+    let index = &prepared.index;
+    let changed = if may_have_submodules(repo, &gm) {
         changed_submodules(repo, &objects, new, old)
     } else {
         Vec::new()
@@ -392,6 +654,7 @@ pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) ->
             .int("submodule.fetchjobs")
             .ok()
             .flatten()
+            .or(prepared.jobs)
             .unwrap_or(1),
     };
     let jobs = if jobs <= 0 {
@@ -407,7 +670,6 @@ pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) ->
     if let Some(wt) = repo.setup.work_tree.as_ref() {
         let root = repo.setup.cwd.join(wt);
         if !matches!(index, IndexRead::Broken) {
-            let gm = crate::submodules::load_gitmodules_with(repo, index.get()).unwrap_or_default();
             for e in index.get().map_or(&[][..], |i| i.entries()) {
                 if !e.mode.is_gitlink() || e.stage().is_conflict() {
                     continue;
@@ -439,10 +701,19 @@ pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) ->
                         m
                     }
                 };
-                let mode = opts
-                    .cli
-                    .or_else(|| ferabido_submodule::settings::fetch_recurse(config, &name, sub))
-                    .unwrap_or(fallback);
+                let mode = match opts.cli {
+                    Some(m) => m,
+                    None => configured_for(config, &name)?
+                        .or_else(|| sub.and_then(|s| s.fetch_recurse))
+                        .unwrap_or(fallback),
+                };
+                // Without an entry in `.gitmodules`, a submodule fetched
+                // on demand is only found in the fetched history (and
+                // shown "at commit").
+                if sub.is_none() && mode == FetchRecurse::OnDemand {
+                    seen.remove(&name);
+                    continue;
+                }
                 let wanted = changed
                     .iter()
                     .find(|(n, _)| *n == name)
@@ -471,12 +742,12 @@ pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) ->
         if !git_dir.join("HEAD").exists() {
             continue;
         }
-        let mode = opts
-            .cli
-            .or_else(|| {
-                ferabido_submodule::settings::fetch_recurse(config, name, c.gitmodules.as_ref())
-            })
-            .unwrap_or(fallback);
+        let mode = match opts.cli {
+            Some(m) => m,
+            None => configured_for(config, name)?
+                .or_else(|| c.gitmodules.as_ref().and_then(|s| s.fetch_recurse))
+                .unwrap_or(fallback),
+        };
         tasks.push(Task {
             shown: format!("{}{}", opts.prefix, String::from_utf8_lossy(&c.path)),
             path: String::from_utf8_lossy(&c.path).into_owned(),
@@ -513,14 +784,14 @@ pub fn fetch(repo: &Repo, opts: &Options, old: &[ObjectId], new: &[ObjectId]) ->
     }
     trace_parallel_done();
     if failed.is_empty() {
-        return i32::from(broken);
+        return Ok(i32::from(broken));
     }
     let mut err = crate::argv::stderr();
     let _ = writeln!(err, "{}", msg::SUBMODULE_ERRORS);
     for f in &failed {
         let _ = writeln!(err, "\t{f}");
     }
-    1
+    Ok(1)
 }
 
 /// Whether one of `ids` is not a commit reachable from a ref of the

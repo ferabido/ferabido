@@ -56,7 +56,7 @@ pub fn load_gitmodules_with(repo: &Repo, index: Option<&Index>) -> Result<Gitmod
     }
 }
 
-fn print_diagnostics(diags: &[Diagnostic]) {
+pub(crate) fn print_diagnostics(diags: &[Diagnostic]) {
     for d in diags {
         match d {
             Diagnostic::Warning(m) => eprintln!("warning: {m}"),

@@ -436,3 +436,108 @@ fn symlinked_submodule_path() {
             .run();
     }
 }
+
+/// `.gitmodules` of `down` with `extra` added to the `sub` entry.
+fn gitmodules_with(extra: &str) -> String {
+    format!("[submodule \"sub\"]\n\tpath = sub\n\turl = ../sub\n{extra}")
+}
+
+/// A bad `fetchRecurseSubmodules` in `.gitmodules` is fatal after the
+/// fetch, from the work tree, the index or `HEAD`, unless recursion is
+/// off; `fetch.recurseSubmodules` and `submodule.fetchJobs` count from
+/// `.gitmodules` and are checked before the fetch.
+#[test]
+fn fetch_bad_gitmodules() {
+    let bogus = gitmodules_with("\tfetchRecurseSubmodules = bogus\n");
+    let wt = || fetch_fixture().write("down/.gitmodules", &bogus);
+    compare_down(wt(), &["fetch"]);
+    compare_down(wt(), &["fetch", "--recurse-submodules"]);
+    compare_down(wt(), &["fetch", "--no-recurse-submodules"]);
+    compare_down(wt(), &["-c", "fetch.recurseSubmodules=false", "fetch"]);
+    compare_down(wt(), &["-c", "submodule.recurse=false", "fetch"]);
+    compare_down(wt(), &["-c", "submodule.recurse=true", "fetch"]);
+    let index = fetch_fixture()
+        .write("down/.gitmodules", &bogus)
+        .git(["-C", "down", "add", ".gitmodules"])
+        .remove("down/.gitmodules");
+    compare_down(index, &["fetch"]);
+    let head = fetch_fixture()
+        .write("down/.gitmodules", &bogus)
+        .git(["-C", "down", "commit", "-q", "-am", "bogus"])
+        .git(["-C", "down", "rm", "-q", "--cached", ".gitmodules"])
+        .remove("down/.gitmodules");
+    compare_down(head, &["fetch"]);
+    for value in ["On-Demand", "yes", "0", ""] {
+        let extra = format!("\tfetchRecurseSubmodules = {value}\n");
+        compare_down(
+            fetch_fixture().write("down/.gitmodules", gitmodules_with(&extra)),
+            &["fetch"],
+        );
+    }
+    // Another submodule's entry counts too.
+    let other = gitmodules_with("[submodule \"zz\"]\n\tfetchRecurseSubmodules = bogus\n");
+    compare_down(fetch_fixture().write("down/.gitmodules", other), &["fetch"]);
+    for extra in [
+        "[fetch]\n\trecurseSubmodules = false\n",
+        "[fetch]\n\trecurseSubmodules = bogus\n",
+        "[submodule]\n\tfetchJobs = bogus\n",
+        "[fetch\n",
+    ] {
+        let fx = || fetch_fixture().write("down/.gitmodules", gitmodules_with(extra));
+        compare_down(fx(), &["fetch"]);
+        compare_down(fx(), &["-c", "fetch.recurseSubmodules=true", "fetch"]);
+        compare_down(fx(), &["-c", "submodule.fetchJobs=1", "fetch"]);
+    }
+    // The configuration's own value.
+    for value in ["bogus", "On-Demand"] {
+        let setting = format!("submodule.sub.fetchRecurseSubmodules={value}");
+        compare_down(fetch_fixture(), &["-c", &setting, "fetch"]);
+    }
+}
+
+/// The same in a repository whose index has no submodule (the fetch
+/// skips reading such an index).
+#[test]
+fn fetch_bad_gitmodules_without_submodules() {
+    let fx = || {
+        fixture()
+            .git(["clone", "-q", "inner", "plain"])
+            .tick()
+            .write("inner/i", "i2\n")
+            .git(["-C", "inner", "commit", "-q", "-am", "inner2"])
+            .write(
+                "plain/.gitmodules",
+                "[submodule \"s\"]\n\tpath = s\n\tfetchRecurseSubmodules = bogus\n",
+            )
+    };
+    let run = |mut fx: Fixture, args: &[&str]| {
+        fx.compare(args)
+            .in_dir("plain")
+            .repo("plain")
+            .checks(Check::OUTPUT.into_iter().chain([Check::Refs]))
+            .run();
+    };
+    run(fx(), &["fetch"]);
+    run(fx(), &["fetch", "--recurse-submodules=no"]);
+    run(
+        fx().git(["-C", "plain", "add", ".gitmodules"])
+            .remove("plain/.gitmodules"),
+        &["fetch"],
+    );
+    run(fx().remove("plain/.gitmodules"), &["fetch"]);
+}
+
+/// A gitlink without an entry in `.gitmodules`: fetched on demand only as
+/// found in the fetched history ("at commit").
+#[test]
+fn fetch_gitlink_without_gitmodules_entry() {
+    let fx = || {
+        fetch_fixture()
+            .git(["-C", "super/sub", "fetch", "-q"])
+            .git(["-C", "super/sub", "checkout", "-q", "origin/main"])
+            .git(["-C", "super", "commit", "-q", "-am", "next"])
+            .write("down/.gitmodules", "")
+    };
+    compare_down(fx(), &["fetch"]);
+    compare_down(fx(), &["fetch", "--recurse-submodules"]);
+}

@@ -589,7 +589,8 @@ pub fn read_gitmodules(
     })
 }
 
-fn head_gitmodules(repo: &crate::Repo) -> Option<(Vec<u8>, ObjectId)> {
+/// The `.gitmodules` blob of the tree of `HEAD`: contents and id.
+pub fn head_gitmodules(repo: &crate::Repo) -> Option<(Vec<u8>, ObjectId)> {
     use ferabido_object::Object;
     let head = ferabido_refs::files::FilesStore::new(repo.setup.git_dir.clone(), repo.hash)
         .resolve_oid("HEAD")

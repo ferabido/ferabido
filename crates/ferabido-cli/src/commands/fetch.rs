@@ -895,21 +895,21 @@ fn fetch_main(ctx: &mut Context, argv: &[String], action: Option<&str>) -> CmdRe
         Vec::new()
     };
     // With submodule recursion on, git reads `.gitmodules` (from `HEAD`
-    // when there is no such file in the work tree) before it fetches: in
-    // a partial clone that brings the root tree of `HEAD` (and what the
-    // lazy fetch sends with it).
-    let effective = args
-        .recurse
-        .or_else(|| crate::fetch_submodules::configured(&repo.config))
-        .or(args.recurse_default)
-        .unwrap_or(FetchRecurse::OnDemand);
-    if effective != FetchRecurse::No {
+    // when there is no such file in the work tree or index) before it
+    // fetches: its `fetch.recurseSubmodules` and `submodule.fetchJobs`
+    // count, and in a partial clone that brings the root tree of `HEAD`
+    // (and what the lazy fetch sends with it).
+    let prepared = if recursing && !args.negotiate_only {
         let lazy = crate::promisor::lazy().set_enabled(true);
-        if let Ok(early) = crate::repository::Repo::from_setup(ctx, setup.clone()) {
-            let _ = ferabido_porcelain::submodule::read_gitmodules(&early, None);
-        }
+        let prepared = match crate::repository::Repo::from_setup(ctx, setup.clone()) {
+            Ok(early) => crate::fetch_submodules::prepare(&early, args.recurse),
+            Err(_) => Ok(None),
+        };
         crate::promisor::lazy().set_enabled(lazy);
-    }
+        prepared?
+    } else {
+        None
+    };
     if !args.dry_run {
         fetch_bundle_uri_once(&repo, &connect)?;
     }
@@ -999,7 +999,13 @@ fn fetch_main(ctx: &mut Context, argv: &[String], action: Option<&str>) -> CmdRe
     if recursing && !args.negotiate_only {
         // `cli_repo` was opened after the fetch: the objects just fetched
         // are visible to it.
-        code = code.max(crate::fetch_submodules::fetch(&cli_repo, &sub_opts, &old_tips, &new_tips));
+        code = code.max(crate::fetch_submodules::fetch(
+            &cli_repo,
+            &sub_opts,
+            prepared.as_ref(),
+            &old_tips,
+            &new_tips,
+        )?);
     }
     if (code == 0 || !result.late_errors.is_empty()) && args.auto_maintenance {
         // The automatic maintenance after fetching (a `maintenance run
