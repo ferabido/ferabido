@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use ferabido_hash::ObjectId;
 use ferabido_index::{AddOptions, Entry, Index, NameHash, Stage, Stat};
@@ -342,7 +342,7 @@ impl Rejection {
 pub struct Plan {
     index: Index,
     remove: Vec<(Vec<u8>, bool)>,
-    update: Vec<Vec<u8>>,
+    update: Vec<Arc<[u8]>>,
     /// Submodules to move ([`Options::submodules`]).
     moves: Vec<Move>,
     warnings: SparseWarnings,
@@ -392,7 +392,7 @@ impl Plan {
     }
 
     /// Paths whose work tree files will be written, in index order.
-    pub fn updates(&self) -> &[Vec<u8>] {
+    pub fn updates(&self) -> &[Arc<[u8]>] {
         &self.update
     }
 
@@ -441,7 +441,7 @@ impl Plan {
         for m in &gone {
             match submodules.update(&m.path, m.old.as_ref(), None, force) {
                 // The emptied directory goes, unless a file takes its place.
-                Ok(()) if !self.update.contains(&m.path) => {
+                Ok(()) if !self.update.iter().any(|p| **p == *m.path) => {
                     if let Err(e) = checkout::remove_entry(wt.root, &m.path, true, wt.sink) {
                         errors.push(msg::unable_to_unlink(
                             &lossy(&m.path),
@@ -1325,7 +1325,7 @@ struct Unpacker<'u, 'o, 'w> {
     wt: Option<&'u Worktree<'w>>,
     opts: &'u mut Options<'o>,
     result: Vec<Entry>,
-    update: Vec<Vec<u8>>,
+    update: Vec<Arc<[u8]>>,
     remove: Vec<(Vec<u8>, bool)>,
     /// Index paths removed so far (a file there may give way to a directory).
     removed: HashSet<Vec<u8>>,
@@ -1454,7 +1454,7 @@ impl<'o> Unpacker<'_, 'o, '_> {
                 }
                 self.keep(i);
                 if update {
-                    self.update.push(path.to_vec());
+                    self.update.push(i.shared_path());
                 }
                 if self.opts.reset && i.mode.is_gitlink() {
                     if let Some(s) = self.submodule(path) {
@@ -1526,7 +1526,7 @@ impl<'o> Unpacker<'_, 'o, '_> {
                 }
                 self.result.push(t.clone());
                 if update {
-                    self.update.push(path.to_vec());
+                    self.update.push(Arc::from(path));
                 }
             }
             None => {
@@ -1601,7 +1601,7 @@ impl<'o> Unpacker<'_, 'o, '_> {
         }
         self.result.push(t.clone());
         if self.opts.update && self.wt.is_some() {
-            self.update.push(t.path().to_vec());
+            self.update.push(t.shared_path());
         }
         Ok(true)
     }
@@ -1703,7 +1703,7 @@ impl<'o> Unpacker<'_, 'o, '_> {
             return Ok(());
         };
         let update = self.opts.update && self.wt.is_some();
-        let mut writes: HashSet<Vec<u8>> = self.update.iter().cloned().collect();
+        let mut writes: HashSet<Arc<[u8]>> = self.update.iter().cloned().collect();
         let mut removes = Vec::new();
         let result = std::mem::take(&mut self.result);
         let mut out = Vec::with_capacity(result.len());
@@ -1779,7 +1779,7 @@ impl<'o> Unpacker<'_, 'o, '_> {
                 None if was_conflicted => {
                     r.flags.skip_worktree = want_skip;
                     if want_skip {
-                        writes.remove(&path);
+                        writes.remove(path.as_slice());
                         removes.push((path.clone(), false));
                     }
                 }
@@ -1787,7 +1787,7 @@ impl<'o> Unpacker<'_, 'o, '_> {
                     if self.present.contains(&path) {
                         r.flags.skip_worktree = false;
                         if want_skip {
-                            writes.remove(&path);
+                            writes.remove(path.as_slice());
                         } else {
                             self.warnings
                                 .push(SparseWarning::AlreadyPresent, path.clone());
@@ -1797,18 +1797,18 @@ impl<'o> Unpacker<'_, 'o, '_> {
                         // three-way merge keeping "head", which is not in
                         // the index) stays visible, missing from the work
                         // tree, as git leaves it.
-                        r.flags.skip_worktree = want_skip && writes.contains(&path);
+                        r.flags.skip_worktree = want_skip && writes.contains(path.as_slice());
                         if want_skip {
-                            writes.remove(&path);
+                            writes.remove(path.as_slice());
                         }
                     }
                 }
                 Some(o) if o.flags.skip_worktree => {
                     r.flags.skip_worktree = want_skip;
                     if want_skip {
-                        writes.remove(&path);
+                        writes.remove(path.as_slice());
                     } else if !r.mode.is_gitlink() {
-                        writes.insert(path.clone());
+                        writes.insert(Arc::from(path.as_slice()));
                     }
                 }
                 Some(o) => {
@@ -1817,10 +1817,13 @@ impl<'o> Unpacker<'_, 'o, '_> {
                     } else if r.mode.is_gitlink() {
                         // A checked out submodule stays.
                         r.flags.skip_worktree = true;
-                        writes.remove(&path);
-                    } else if writes.contains(&path) || self.opts.reset || self.sparse_uptodate(o) {
+                        writes.remove(path.as_slice());
+                    } else if writes.contains(path.as_slice())
+                        || self.opts.reset
+                        || self.sparse_uptodate(o)
+                    {
                         r.flags.skip_worktree = true;
-                        writes.remove(&path);
+                        writes.remove(path.as_slice());
                         removes.push((path.clone(), false));
                     } else {
                         self.warnings.push(SparseWarning::NotUptodate, path.clone());
@@ -1832,7 +1835,7 @@ impl<'o> Unpacker<'_, 'o, '_> {
         }
         self.result = out;
         if update {
-            let mut upd: Vec<Vec<u8>> = writes.into_iter().collect();
+            let mut upd: Vec<Arc<[u8]>> = writes.into_iter().collect();
             upd.sort();
             self.update = upd;
             self.remove.extend(removes);
