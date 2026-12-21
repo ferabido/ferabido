@@ -110,6 +110,21 @@ impl Windows {
     }
 
     fn touch(&mut self, id: u64, first: u64, last: u64) {
+        // A read of the window read last (most reads, one after the
+        // other): it stays the most recent one, nothing to do (unless
+        // windows are still to go).
+        if first == last
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|l| l.len() <= self.max_windows)
+            && self
+                .order
+                .last_key_value()
+                .is_some_and(|(_, &newest)| newest == (id, first))
+        {
+            return;
+        }
         let from = self.tick + 1;
         for idx in first..=last {
             self.tick += 1;
@@ -313,6 +328,29 @@ impl Drop for FileData {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Reads of the newest window again keep the order of the others;
+    /// the least recently read window still goes first.
+    #[test]
+    fn repeated_reads_keep_the_order() {
+        let mut w = Windows::new();
+        w.max_windows = 2;
+        let held = |w: &Windows| {
+            let mut v: Vec<(u64, u64)> = w.last.as_ref().unwrap().keys().copied().collect();
+            v.sort_unstable();
+            v
+        };
+        w.touch(1, 0, 0);
+        w.touch(1, 1, 1);
+        w.touch(1, 1, 1);
+        w.touch(1, 0, 0);
+        w.touch(1, 0, 0);
+        w.touch(1, 2, 2);
+        assert_eq!(held(&w), vec![(1, 0), (1, 2)]);
+        w.touch(1, 2, 3);
+        w.touch(1, 3, 3);
+        assert_eq!(held(&w), vec![(1, 2), (1, 3)]);
+    }
 
     #[test]
     fn one_file_is_mapped_once() {
