@@ -43,9 +43,45 @@ pub fn os_path(root: &Path, rel: &[u8]) -> PathBuf {
 #[must_use]
 pub fn read_worktree_file(root: &Path, rel: &[u8]) -> Option<Vec<u8>> {
     let path = os_path(root, rel);
+    #[cfg(unix)]
+    {
+        ferabido_fs::regular::read_regular(&path)
+    }
+    #[cfg(not(unix))]
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.is_file() => std::fs::read(&path).ok(),
         _ => None,
+    }
+}
+
+/// [`read_worktree_file`] for many files below one `root`: on unix the
+/// files are opened relative to the work tree's directory, opened once.
+#[derive(Debug)]
+pub struct WorktreeFiles {
+    #[cfg(unix)]
+    files: ferabido_fs::regular::RegularFiles,
+    root: PathBuf,
+}
+
+impl WorktreeFiles {
+    /// The files below `root`.
+    #[must_use]
+    pub fn new(root: &Path) -> WorktreeFiles {
+        WorktreeFiles {
+            #[cfg(unix)]
+            files: ferabido_fs::regular::RegularFiles::new(root),
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// [`read_worktree_file`] of `rel`.
+    #[must_use]
+    pub fn read(&self, rel: &[u8]) -> Option<Vec<u8>> {
+        #[cfg(unix)]
+        if self.files.is_open() && !rel.is_empty() {
+            return self.files.read(rel);
+        }
+        read_worktree_file(&self.root, rel)
     }
 }
 

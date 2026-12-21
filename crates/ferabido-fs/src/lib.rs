@@ -56,6 +56,8 @@ pub mod qsort;
 #[cfg(windows)]
 mod redirect;
 mod registry;
+#[cfg(unix)]
+pub mod regular;
 mod remove;
 mod rename;
 pub mod spawn;
