@@ -45,6 +45,7 @@
 //! [`ERROR_REACHABLE`], [`ERROR_PACK`], [`ERROR_REFS`] and
 //! [`ERROR_COMMIT_GRAPH`] like git's.
 
+mod links;
 pub mod messages;
 mod objects;
 mod refs;
@@ -58,6 +59,7 @@ use ferabido_object::fsck::{MsgId, Severity, SpecialFile};
 use ferabido_progress::Meters;
 
 use crate::{Diagnostic, Error, Repo};
+use links::{Links, Span};
 
 pub use refs::ReadIndex;
 
@@ -483,9 +485,8 @@ pub struct Checker {
     /// (kind unknown) or the kind code + 1 (one array: both are looked at
     /// for every link).
     flags: Vec<u8>,
-    /// Per number: its links are `links[start..start + len]`.
-    link_start: Vec<u32>,
-    link_len: Vec<u32>,
+    /// Per number: where its links are in `links`.
+    spans: Vec<Span>,
     links: Links,
     /// With `name_objects`: the end of each link's path in `path_bytes`.
     link_path_end: Vec<u32>,
@@ -514,39 +515,6 @@ pub struct Checker {
     objects: u64,
 }
 
-/// The links of all objects, one after the other, in blocks of a fixed
-/// size: a repository has tens of millions of them (every version of a
-/// tree links all of its entries), and a vector would hold the old and the
-/// grown copy at once every time it grows.
-#[derive(Default)]
-struct Links {
-    blocks: Vec<Vec<u32>>,
-    len: usize,
-}
-
-impl Links {
-    /// Links per block (4 MiB).
-    const BLOCK: usize = 1 << 20;
-
-    fn len(&self) -> usize {
-        self.len
-    }
-
-    fn push(&mut self, code: u32) {
-        if self.len % Self::BLOCK == 0 {
-            self.blocks.push(Vec::with_capacity(Self::BLOCK));
-        }
-        if let Some(b) = self.blocks.last_mut() {
-            b.push(code);
-        }
-        self.len += 1;
-    }
-
-    fn get(&self, i: usize) -> u32 {
-        self.blocks[i / Self::BLOCK][i % Self::BLOCK]
-    }
-}
-
 impl Checker {
     /// A checker for `repo`, with the `fsck.*` configuration read.
     ///
@@ -569,8 +537,7 @@ impl Checker {
             extra_ids: Vec::new(),
             num_cache: vec![None; 256].into_boxed_slice(),
             flags: Vec::new(),
-            link_start: Vec::new(),
-            link_len: Vec::new(),
+            spans: Vec::new(),
             links: Links::default(),
             link_path_end: Vec::new(),
             path_bytes: Vec::new(),
@@ -637,8 +604,7 @@ impl Checker {
         self.fan = std::sync::Arc::new(fan);
         self.ids = std::sync::Arc::new(ids);
         self.flags = vec![0; n];
-        self.link_start = vec![0; n];
-        self.link_len = vec![0; n];
+        self.spans = vec![Span::default(); n];
         if self.opts.name_objects {
             self.names = vec![None; n];
         }
@@ -671,8 +637,7 @@ impl Checker {
         self.extra_ids.push(*id);
         self.num_cache[slot] = Some((*id, n));
         self.flags.push(0);
-        self.link_start.push(0);
-        self.link_len.push(0);
+        self.spans.push(Span::default());
         if self.opts.name_objects {
             self.names.push(None);
         }
@@ -836,12 +801,15 @@ impl Checker {
                     .collect()
             })
             .unwrap_or_default();
-        self.table = Some(self.replay_lookups(&heads, &shallow));
         let names = self.opts.name_objects;
         let mut steps = 0u32;
+        // Out of `self` while the flags change.
+        let links = std::mem::take(&mut self.links);
+        let mut seen = Vec::new();
         while let Some(n) = stack.pop() {
             steps = steps.wrapping_add(1);
             if steps % 4096 == 0 && self.cancelled() {
+                self.links = links;
                 return;
             }
             if !self.has(n) {
@@ -849,18 +817,27 @@ impl Checker {
             }
             let kind = self.kind_of(n);
             let is_shallow = !shallow.is_empty() && shallow.contains(self.id(n));
-            let start = self.link_start[n as usize] as usize;
-            let end = start + self.link_len[n as usize] as usize;
+            let span = self.spans[n as usize];
+            if !names && !is_shallow {
+                // No names to give and every link followed: a list of
+                // pieces is followed piece by piece, each piece once.
+                links.for_each_new(span, &mut seen, &mut |code| {
+                    self.follow(n, kind, code, &mut stack, emit);
+                });
+                continue;
+            }
             let mut parent_no = 0;
-            for li in start..end {
-                let code = self.links.get(li);
+            let mut i = 0;
+            links.for_each(span, &mut |code| {
+                i += 1;
                 let t = code & NUM_MASK;
                 let link_kind = code_kind((code >> KIND_SHIFT) as u8);
                 if is_shallow && kind == Some(ObjectKind::Commit) && link_kind == ObjectKind::Commit
                 {
-                    continue;
+                    return;
                 }
                 if names {
+                    let li = Links::raw_index(span, i - 1);
                     let child = self.names[n as usize].as_deref().and_then(|name| {
                         let from = if li == 0 {
                             0
@@ -876,32 +853,67 @@ impl Checker {
                         self.names[t as usize] = child.map(String::into_boxed_str);
                     }
                 }
-                if self.flags[t as usize] >> KIND_BITS == 0 {
-                    self.set_kind(t, link_kind);
-                }
-                let tf = self.flags[t as usize];
-                if tf & REACHABLE != 0 {
-                    continue;
-                }
-                if tf & HAS == 0 && tf & PROMISOR != 0 {
-                    continue;
-                }
-                self.flags[t as usize] |= REACHABLE;
-                if tf & HAS != 0 {
-                    stack.push(t);
-                } else {
-                    emit(Event::BrokenLink {
-                        from: self.id(n),
-                        from_kind: kind,
-                        from_name: self.name(n),
-                        to: self.id(t),
-                        to_kind: link_kind,
-                        to_name: self.name(t),
-                    });
-                    self.errors |= ERROR_REACHABLE;
-                }
-            }
+                self.follow(n, kind, code, &mut stack, emit);
+            });
         }
+        self.links = links;
+        // The order of git's object table only matters for what is
+        // reported; replaying it looks up every link once more.
+        self.table = Some(if self.reports_any() {
+            self.replay_lookups(&heads, &shallow)
+        } else {
+            (Vec::new(), 0)
+        });
+    }
+
+    /// Follow link `code` of `n` (of type `kind`) in the walk: as the
+    /// loop of [`Checker::walk`] does without names.
+    fn follow(
+        &mut self,
+        n: u32,
+        kind: Option<ObjectKind>,
+        code: u32,
+        stack: &mut Vec<u32>,
+        emit: &mut Emit<'_>,
+    ) {
+        let t = code & NUM_MASK;
+        let link_kind = code_kind((code >> KIND_SHIFT) as u8);
+        if self.flags[t as usize] >> KIND_BITS == 0 {
+            self.set_kind(t, link_kind);
+        }
+        let tf = self.flags[t as usize];
+        if tf & REACHABLE != 0 || tf & (HAS | PROMISOR) == PROMISOR {
+            return;
+        }
+        self.flags[t as usize] |= REACHABLE;
+        if tf & HAS != 0 {
+            stack.push(t);
+        } else {
+            emit(Event::BrokenLink {
+                from: self.id(n),
+                from_kind: kind,
+                from_name: self.name(n),
+                to: self.id(t),
+                to_kind: link_kind,
+                to_name: self.name(t),
+            });
+            self.errors |= ERROR_REACHABLE;
+        }
+    }
+
+    /// Whether [`Checker::report`] has anything to say (see there).
+    fn reports_any(&self) -> bool {
+        if self.opts.verbose {
+            return true;
+        }
+        let dangling = self.opts.dangling || self.opts.lost_found;
+        self.flags.iter().any(|&f| {
+            if f & REACHABLE != 0 {
+                f & (HAS | PROMISOR) == 0
+            } else {
+                f & HAS != 0 && (self.opts.unreachable || dangling && f & USED == 0)
+            }
+        })
     }
 
     /// git's object table after the lookups git makes, in the order
@@ -932,9 +944,9 @@ impl Checker {
                         }
                     }
                     Some(ObjectKind::Tree) => {
-                        for li in r.links(n) {
-                            r.lookup_typed(self.links.get(li) & NUM_MASK);
-                        }
+                        self.links.for_each(self.spans[n as usize], &mut |code| {
+                            r.lookup_typed(code & NUM_MASK);
+                        });
                     }
                     _ => {}
                 }
@@ -967,20 +979,18 @@ impl Checker {
                     if r.state[n as usize] & Replay::PARSED == 0 {
                         r.parse_references(n);
                     }
-                    for li in r.links(n) {
-                        let code = self.links.get(li);
-                        if r.skip_link(n, code) {
-                            continue;
+                    self.links.for_each(self.spans[n as usize], &mut |code| {
+                        if !r.skip_link(n, code) {
+                            r.push(&mut pending, code & NUM_MASK);
                         }
-                        r.push(&mut pending, code & NUM_MASK);
-                    }
+                    });
                 }
                 Some(ObjectKind::Tree) => {
-                    for li in r.links(n) {
-                        let t = self.links.get(li) & NUM_MASK;
+                    self.links.for_each(self.spans[n as usize], &mut |code| {
+                        let t = code & NUM_MASK;
                         r.lookup_typed(t);
                         r.push(&mut pending, t);
-                    }
+                    });
                 }
                 _ => {}
             }
@@ -1000,9 +1010,9 @@ impl Checker {
                         }
                     }
                     Some(ObjectKind::Tree) => {
-                        for li in r.links(n) {
-                            r.lookup_typed(self.links.get(li) & NUM_MASK);
-                        }
+                        self.links.for_each(self.spans[n as usize], &mut |code| {
+                            r.lookup_typed(code & NUM_MASK);
+                        });
                     }
                     _ => {}
                 }
@@ -1197,12 +1207,6 @@ impl Replay<'_> {
         self.state[n as usize] |= Self::KNOWN;
     }
 
-    /// The links of `n`, as indexes.
-    fn links(&self, n: u32) -> std::ops::Range<usize> {
-        let start = self.c.link_start[n as usize] as usize;
-        start..start + self.c.link_len[n as usize] as usize
-    }
-
     /// Parents of a shallow commit are not looked at.
     fn skip_link(&self, n: u32, code: u32) -> bool {
         !self.shallow.is_empty()
@@ -1215,12 +1219,12 @@ impl Replay<'_> {
     /// parents in header order, the tagged object).
     fn parse_references(&mut self, n: u32) {
         self.state[n as usize] |= Self::PARSED;
-        for li in self.links(n) {
-            let code = self.c.links.get(li);
+        let c = self.c;
+        c.links.for_each(c.spans[n as usize], &mut |code| {
             if !self.skip_link(n, code) {
                 self.lookup_typed(code & NUM_MASK);
             }
-        }
+        });
     }
 
     /// An object named by id, its type not known yet: one lookup, and for

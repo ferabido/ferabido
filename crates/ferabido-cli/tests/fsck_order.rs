@@ -251,3 +251,46 @@ fn packed_and_loose() {
     }
     same_order(&mut fx);
 }
+
+/// Directories of hundreds of entries in many versions: their links are
+/// stored as shared pieces, and a walk follows each piece once. A blob
+/// named only by the newest version of a large directory is gone.
+#[test]
+fn large_directories() {
+    let mut fx = fixture().git(["init", "-q", "-b", "main"]);
+    if fx.is_skipped() {
+        return;
+    }
+    for i in 0..300 {
+        fx = fx.write(&format!("d/f{i:03}"), format!("{i}\n"));
+    }
+    fx = fx.git(["add", "d"]).git(["commit", "-q", "-m", "d"]).tick();
+    for i in 0..12 {
+        fx = commit(fx, &format!("d/f{:03}", i * 23), &format!("v{i}\n"));
+    }
+    fx = fx.git(["checkout", "-q", "-b", "side", "HEAD~5"]);
+    for i in 0..6 {
+        fx = commit(fx, &format!("d/f{:03}", i * 31 + 7), &format!("s{i}\n"));
+    }
+    let fx = fx
+        .git(["checkout", "-q", "main"])
+        .git(["branch", "-q", "-D", "side"]);
+    let mut fx = packed(fx);
+    same_order_in(&mut fx, ".");
+    // A loose version of the directory whose new blob is gone.
+    let fx = commit(fx, "d/f150", "late\n");
+    let blob = String::from_utf8(fx.git_stdout(["rev-parse", "HEAD:d/f150"]))
+        .unwrap()
+        .trim()
+        .to_string();
+    let objects = fx.work_dir().join(".git/objects");
+    std::fs::remove_file(objects.join(&blob[..2]).join(&blob[2..])).unwrap();
+    let mut fx = fx;
+    for args in [
+        &["fsck", "--connectivity-only"][..],
+        &["fsck", "--connectivity-only", "--verbose"],
+        &["fsck", "--connectivity-only", "--no-reflogs"],
+    ] {
+        fx.compare(args).checks(OUTPUT).run();
+    }
+}

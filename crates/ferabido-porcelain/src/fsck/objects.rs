@@ -17,17 +17,25 @@ use super::{
 use crate::Repo;
 
 /// The delta base cache of a pass through a pack in pack order with
-/// `connectivity_only` (blobs are not read): the bases of the deltas are
-/// mostly close before them, a cache of a sixth of the usual size reads
-/// git.git as fast and keeps 120 MB less.
-const SCAN_DELTA_BASE_CACHE_LIMIT: usize = 16 << 20;
+/// `connectivity_only` (blobs are not read), per thread: the bases of the
+/// deltas are mostly close before them. 4 MiB reads git.git and
+/// homebrew-core as fast as 16 MiB, whose four caches kept 140 MB more
+/// resident on git.git and 150 MB more on homebrew-core.
+const SCAN_DELTA_BASE_CACHE_LIMIT: usize = 4 << 20;
 
 /// Most threads reading one pack with `connectivity_only`.
 const MAX_SCAN_THREADS: usize = 4;
-/// Objects per unit of work of those threads.
-const SCAN_CHUNK: usize = 4096;
+/// Objects per unit of work of those threads: the links of the chunks in
+/// flight are held at once (with 4096, the chunks of versions of a large
+/// directory kept 170 MB more of homebrew-core resident).
+const SCAN_CHUNK: usize = 1024;
+/// Fewest objects in a pack read by those threads.
+const MIN_PARALLEL_SCAN: usize = 16 * 1024;
 /// How many chunks may be read ahead of the one being entered.
 const SCAN_LOOKAHEAD: usize = 12;
+/// The pages of a pack the threads are done with are given back in steps
+/// of this many bytes.
+const RELEASE_STEP: u64 = 32 << 20;
 /// A link code whose target is not among the numbered objects yet.
 const UNNUMBERED: u32 = NUM_MASK;
 
@@ -259,6 +267,7 @@ impl Checker {
             m.stop();
         }
         drop(loose);
+        self.links.done_adding();
         self.check_special_blobs(repo, emit);
         self.logging = true;
         // Missing promisor objects are expected only in a repository with
@@ -374,7 +383,7 @@ impl Checker {
             let threads = std::thread::available_parallelism()
                 .map_or(1, std::num::NonZero::get)
                 .min(MAX_SCAN_THREADS);
-            if threads > 1 && entries.len() >= 4 * SCAN_CHUNK {
+            if threads > 1 && entries.len() >= MIN_PARALLEL_SCAN {
                 self.scan_pack_parallel(pack, &entries, threads, emit);
                 return;
             }
@@ -493,6 +502,7 @@ impl Checker {
         });
         let changed = Condvar::new();
         let (fan, ids) = (self.fan.clone(), self.ids.clone());
+        let mut released = u64::MAX;
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
@@ -529,7 +539,7 @@ impl Checker {
                     }
                 });
             }
-            for c in 0..chunks.len() {
+            for (c, chunk) in chunks.iter().enumerate() {
                 if self.cancelled() {
                     break;
                 }
@@ -562,6 +572,15 @@ impl Checker {
                         emit,
                     );
                     start = end;
+                }
+                // The chunks still to come lie below this one, and so do
+                // the bases of their deltas: the pages above are done with
+                // (the resident size would grow by the whole pack).
+                if let Some(&(low, _)) = chunk.last() {
+                    if released - low.min(released) >= RELEASE_STEP {
+                        pack.release_range(low, released);
+                        released = low;
+                    }
                 }
             }
             stop.store(true, Ordering::Relaxed);
@@ -732,11 +751,8 @@ impl Checker {
         self.flags[n as usize] |= HAS;
         self.set_kind(n, kind);
         self.objects += 1;
-        self.link_start[n as usize] = self.links.len() as u32;
-        self.link_len[n as usize] = codes.len() as u32;
-        for &code in codes {
-            self.links.push(code);
-        }
+        // With names the links are found by index, next to their paths.
+        self.spans[n as usize] = self.links.add(codes, !self.opts.name_objects);
         if let Some((bytes, ends)) = paths {
             let base = self.path_bytes.len() as u32;
             self.path_bytes.extend_from_slice(bytes);
