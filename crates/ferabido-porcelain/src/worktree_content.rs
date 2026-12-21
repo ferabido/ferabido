@@ -279,6 +279,9 @@ enum IndexSlot<I> {
     Lazy(Option<Box<dyn FnOnce() -> Option<Index>>>),
     /// Given by the caller.
     Given(I),
+    /// Lent by the caller ([`Converter::lend_index`]); the loader to go
+    /// back to when it is returned.
+    Lent(I, Option<Box<dyn FnOnce() -> Option<Index>>>),
     /// Taken with [`Converter::use_index`] or loaded.
     Owned(Box<Index>),
     /// None.
@@ -473,6 +476,30 @@ where
         self
     }
 
+    /// Reads `index` instead of loading the index with the loader of
+    /// [`Converter::load_index_with`], until [`Converter::return_index`]:
+    /// for a caller that holds the very index the loader would read (and
+    /// does not change it meanwhile), so that it is not read twice. Does
+    /// nothing unless the index is still to be loaded.
+    pub fn lend_index(&self, index: I) {
+        let mut slot = self.index.borrow_mut();
+        if let IndexSlot::Lazy(load) = &mut *slot {
+            let load = load.take();
+            *slot = IndexSlot::Lent(index, load);
+        }
+    }
+
+    /// Gives an index lent with [`Converter::lend_index`] back: the loader
+    /// reads it again if it is needed later. What was read from it (the
+    /// `.gitattributes` blobs) is kept.
+    pub fn return_index(&self) {
+        let mut slot = self.index.borrow_mut();
+        if let IndexSlot::Lent(_, load) = &mut *slot {
+            let load = load.take();
+            *slot = IndexSlot::Lazy(load);
+        }
+    }
+
     /// `.gitattributes` from `index` (with the work tree in the order of
     /// the converter), without taking `index` for the CR LF check: for
     /// checking out the entries of an index that is not written yet.
@@ -562,7 +589,7 @@ where
             }
         }
         match &*self.index.borrow() {
-            IndexSlot::Given(i) => Some(f(i)),
+            IndexSlot::Given(i) | IndexSlot::Lent(i, _) => Some(f(i)),
             IndexSlot::Owned(i) => Some(f(i)),
             _ => None,
         }

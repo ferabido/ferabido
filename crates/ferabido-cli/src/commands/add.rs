@@ -236,6 +236,9 @@ fn read_pathspec_file(name: &str, full: &Path, nul: bool) -> Result<Vec<Vec<u8>>
 
 #[allow(clippy::too_many_lines)]
 pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
+    // As `status`: a large index does not switch huge pages back on (with
+    // little free memory, their compaction cost more than they saved).
+    crate::keep_small_pages();
     super::pack_objects::tune_allocator();
     let dry_run = Cell::new(false);
     let verbose = Cell::new(false);
@@ -449,11 +452,11 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
     // Sparse directory entries are skip-worktree and outside the cone:
     // left alone unless a path inside one is named, or --sparse or
     // case-folding look at their files.
-    if refresh_only.get()
+    let expanded = refresh_only.get()
         || sparse.get()
         || attr_tree.is_some()
-        || crate::sparse_index::wildcards_reach_inside(&index, &pathspec, repo.ignore_case())
-    {
+        || crate::sparse_index::wildcards_reach_inside(&index, &pathspec, repo.ignore_case());
+    if expanded {
         crate::sparse_index::expand(&repo, &mut index)?;
     }
     if refresh_only.get() {
@@ -499,6 +502,13 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
     let conv = repo.converter()?;
     if renormalize {
         conv.set_renormalize();
+    }
+    // The converter reads the `.gitattributes` and blobs of the index from
+    // this copy instead of reading the index file again (an expanded one
+    // is not what it would read).
+    let index = std::rc::Rc::new(index);
+    if !expanded {
+        conv.lend_index(std::rc::Rc::clone(&index));
     }
     let mut seen = vec![false; pathspec.items().len()];
     let show = verbose || dry_run;
@@ -1137,6 +1147,8 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
         code = 1;
     }
 
+    conv.return_index();
+    let mut index = std::rc::Rc::try_unwrap(index).unwrap_or_else(|shared| (*shared).clone());
     let mut changed = !updates.is_empty() || !removals.is_empty();
     if !dry_run {
         for p in removals {

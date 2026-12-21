@@ -382,3 +382,26 @@ fn ignore_errors_option() {
     let mut fx = fixture().git(["config", "add.ignoreErrors", "true"]);
     fx.compare(["add", "-v", "top"]).checks(STATE).run();
 }
+
+/// The converter reads the index `add` holds (not a second copy): CR LF
+/// in a tracked file's blob keeps `text=auto` from normalizing it.
+#[test]
+fn crlf_in_the_index_blob() {
+    Fixture::new()
+        .ferabido(env!("CARGO_BIN_EXE_ferabido"))
+        .git(["init", "-q"])
+        .write("crlf.txt", "a\r\nb\r\n")
+        .write("lf.txt", "a\nb\n")
+        .git(["add", "crlf.txt", "lf.txt"])
+        .git(["commit", "-q", "-m", "init"])
+        .write(".gitattributes", "*.txt text=auto\n")
+        .git(["add", ".gitattributes"])
+        .git(["commit", "-q", "-m", "attributes"])
+        .tick()
+        .write("crlf.txt", "a\r\nb\r\nc\r\n")
+        .write("lf.txt", "a\r\nb\r\n")
+        .write("new.txt", "n\r\n")
+        .compare(["add", "-A"])
+        .checks(STATE)
+        .run();
+}
