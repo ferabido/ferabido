@@ -110,6 +110,16 @@ pub struct Pattern {
     glob: Vec<u8>,
     dir_only: bool,
     basename: bool,
+    /// How much of `glob` is literal before its first wildcard, and
+    /// whether the rest is a single `*` followed by literal text: the
+    /// shapes decided without the full match (case-sensitive only).
+    literal: usize,
+    star_suffix: bool,
+}
+
+/// Whether `b` has a meaning in a glob.
+fn is_glob_special(b: u8) -> bool {
+    matches!(b, b'*' | b'?' | b'[' | b'\\')
 }
 
 impl Pattern {
@@ -125,10 +135,19 @@ impl Pattern {
         if let Some(rest) = glob.strip_prefix(b"/") {
             glob = rest;
         }
+        let literal = glob
+            .iter()
+            .position(|&b| is_glob_special(b))
+            .unwrap_or(glob.len());
+        let star_suffix = literal == 0
+            && glob.first() == Some(&b'*')
+            && !glob[1..].iter().any(|&b| is_glob_special(b));
         Pattern {
             glob: glob.to_vec(),
             dir_only,
             basename,
+            literal,
+            star_suffix,
         }
     }
 
@@ -148,8 +167,28 @@ impl Pattern {
                 Some(i) => &rel[i + 1..],
                 None => rel,
             };
+            if !icase {
+                // A name without `/`: `*` matches any part of it.
+                if self.star_suffix {
+                    return base.ends_with(&self.glob[1..]);
+                }
+                if self.literal == self.glob.len() {
+                    return base == self.glob.as_slice();
+                }
+                if !base.starts_with(&self.glob[..self.literal]) {
+                    return false;
+                }
+            }
             wildmatch(&self.glob, base, flags)
         } else {
+            if !icase {
+                if self.literal == self.glob.len() {
+                    return rel == self.glob.as_slice();
+                }
+                if !rel.starts_with(&self.glob[..self.literal]) {
+                    return false;
+                }
+            }
             wildmatch(&self.glob, rel, flags | WildmatchFlags::PATHNAME)
         }
     }
@@ -289,6 +328,61 @@ pub(crate) fn lines(data: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shortcuts of [`Pattern::matches`] answer as the full match.
+    #[test]
+    fn pattern_shortcuts_agree_with_wildmatch() {
+        let globs = [
+            "*.yml",
+            "*",
+            "*.",
+            "a.yml",
+            "/a.yml",
+            "dir/a.yml",
+            "dir/*.yml",
+            "d*r/x",
+            "*.y?l",
+            "a*b",
+            "\\*.yml",
+            "[ab].yml",
+            "**/x.yml",
+            ".github/actions/spelling/**",
+            "a/",
+        ];
+        let paths = [
+            "a.yml",
+            "x.yml",
+            "dir/a.yml",
+            "dir/b.yml",
+            "dir/sub/a.yml",
+            "a.yaml",
+            "yml",
+            ".yml",
+            "*.yml",
+            "ab",
+            "axb",
+            "dir/x",
+            "dor/x",
+            ".github/actions/spelling/a/b",
+            "a",
+            "b.yml",
+        ];
+        for g in globs {
+            let p = Pattern::new(g.as_bytes());
+            for path in paths {
+                for is_dir in [false, true] {
+                    let mut slow = p.clone();
+                    slow.literal = 0;
+                    slow.star_suffix = false;
+                    assert_eq!(
+                        p.matches(path.as_bytes(), is_dir, false),
+                        slow.matches(path.as_bytes(), is_dir, false),
+                        "{g} {path} {is_dir}"
+                    );
+                }
+            }
+        }
+    }
 
     fn parse(line: &str, allow: bool) -> (Option<Line>, Vec<String>) {
         let mut w = Vec::new();
