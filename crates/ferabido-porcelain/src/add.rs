@@ -194,12 +194,47 @@ impl<M: Matcher> Walk<'_, M> {
     /// and below; `parent_excluded` says that an ignore rule matched a
     /// directory above.
     pub fn walk(&mut self, dir: &[u8], parent_excluded: bool) {
-        let full = os_path(&self.root, dir);
-        let read = ferabido_fs::longpath::check(ferabido_fs::longpath::Call::ReadDir, &full)
-            .and_then(|()| ferabido_fs::path::check_win32_name(&full))
-            .and_then(|()| std::fs::read_dir(&full));
-        let rd = match read {
-            Ok(rd) => rd,
+        self.walk_in(dir, parent_excluded, None);
+    }
+
+    /// [`Walk::walk`] of the whole work tree, the directories that hold
+    /// tracked files read ahead on up to `threads` threads (the walk itself
+    /// stays on this one, so its results and their order are the same).
+    pub fn walk_all(&mut self, threads: usize) {
+        let dirs = if threads == 0 {
+            Vec::new()
+        } else {
+            tracked_dirs(self.index.entries(), self.pathspec)
+        };
+        if dirs.len() < PREFETCH_MIN_DIRS {
+            self.walk_in(b"", false, None);
+            return;
+        }
+        let ahead = Prefetch::new(dirs);
+        let (root, precompose) = (self.root.clone(), self.precompose);
+        std::thread::scope(|s| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| s.spawn(|| ahead.work(&root, precompose)))
+                .collect();
+            // Stops the readers also when the walk panics.
+            let _stop = StopOnDrop(&ahead);
+            self.walk_in(b"", false, Some(&ahead));
+            drop(_stop);
+            for w in workers {
+                if let Err(panic) = w.join() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        });
+    }
+
+    fn walk_in(&mut self, dir: &[u8], parent_excluded: bool, ahead: Option<&Prefetch<'_>>) {
+        let read = match ahead.and_then(|a| a.take(dir)) {
+            Some(listing) => Ok(listing),
+            None => read_listing(&os_path(&self.root, dir), self.precompose),
+        };
+        let listing = match read {
+            Ok(listing) => listing,
             Err(e) => {
                 if !dir.is_empty() {
                     // Git tells of a directory it cannot read only when the
@@ -218,25 +253,23 @@ impl<M: Matcher> Walk<'_, M> {
                 return;
             }
         };
-        let precompose = self.precompose;
-        let mut entries: Vec<(Vec<u8>, std::fs::FileType)> = rd
-            .flatten()
-            .filter_map(|e| {
-                let name = precompose.file_name(&e.file_name());
-                Some((name, e.file_type().ok()?))
-            })
-            .collect();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        // A directory whose listing lacks the per-directory ignore file is
+        // not searched for it again.
+        let mut ignore_file_known = self.excludes.ignore_case()
+            || self
+                .excludes
+                .per_directory_name()
+                .is_none_or(|name| listing.has(name));
         // The index entries below `dir`: lookups of its names search only
         // these.
         let span = below(self.index.entries(), dir);
-        for (name, ft) in entries {
+        for (name, is_dir) in listing.iter() {
             if name == b".git" {
                 continue;
             }
             let mut path = dir.to_vec();
-            path.extend_from_slice(&name);
-            if ft.is_dir() {
+            path.extend_from_slice(name);
+            if is_dir {
                 // A submodule is handled with the tracked files; a tracked
                 // file that turned into a directory is walked (adding a
                 // file below it replaces the entry).
@@ -247,6 +280,10 @@ impl<M: Matcher> Walk<'_, M> {
                     && self.pathspec.dir_interest(&path) == DirInterest::None
                 {
                     continue;
+                }
+                if !parent_excluded && !ignore_file_known {
+                    self.excludes.note_no_per_directory_file(dir);
+                    ignore_file_known = true;
                 }
                 let excluded = parent_excluded || self.excludes.is_excluded(&path, true);
                 let dot_git = os_path(&self.root, &path).join(".git");
@@ -286,7 +323,7 @@ impl<M: Matcher> Walk<'_, M> {
                     continue;
                 }
                 path.push(b'/');
-                self.walk(&path, excluded);
+                self.walk_in(&path, excluded, ahead);
             } else {
                 if self.tracked(span, &path) {
                     continue;
@@ -297,6 +334,10 @@ impl<M: Matcher> Walk<'_, M> {
                     self.matcher.matches(&path, None)
                 };
                 let Some(kind) = kind else { continue };
+                if !parent_excluded && !ignore_file_known {
+                    self.excludes.note_no_per_directory_file(dir);
+                    ignore_file_known = true;
+                }
                 let excluded = parent_excluded || self.excludes.is_excluded(&path, false);
                 if excluded && !self.force {
                     if kind == MatchKind::Exact {
@@ -310,6 +351,232 @@ impl<M: Matcher> Walk<'_, M> {
                 self.found.push((path, false));
             }
         }
+    }
+}
+
+/// The fewest directories that make [`Walk::walk_all`] read ahead.
+const PREFETCH_MIN_DIRS: usize = 256;
+
+/// How many directories the readers of [`Walk::walk_all`] may be ahead of
+/// the walk (a bound on the listings held at once).
+const PREFETCH_WINDOW: usize = 1024;
+
+/// The entries of a directory, sorted by name.
+#[derive(Debug, Default)]
+struct Listing {
+    /// All names, one after the other.
+    names: Vec<u8>,
+    /// Start and end of each name in `names`, and whether it is a
+    /// directory (symbolic links are not followed).
+    items: Vec<(u32, u32, bool)>,
+}
+
+impl Listing {
+    fn iter(&self) -> impl Iterator<Item = (&[u8], bool)> {
+        self.items
+            .iter()
+            .map(|&(start, end, is_dir)| (&self.names[start as usize..end as usize], is_dir))
+    }
+
+    fn has(&self, name: &[u8]) -> bool {
+        self.items
+            .binary_search_by(|&(start, end, _)| self.names[start as usize..end as usize].cmp(name))
+            .is_ok()
+    }
+}
+
+/// The entries of the directory `full`; entries whose type cannot be
+/// read are left out.
+fn read_listing(full: &Path, precompose: Precompose) -> std::io::Result<Listing> {
+    ferabido_fs::longpath::check(ferabido_fs::longpath::Call::ReadDir, full)?;
+    ferabido_fs::path::check_win32_name(full)?;
+    let mut out = Listing::default();
+    for e in std::fs::read_dir(full)?.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        let name = e.file_name();
+        let start = out.names.len();
+        if precompose.enabled() {
+            out.names.extend_from_slice(&precompose.file_name(&name));
+        } else {
+            out.names
+                .extend_from_slice(&ferabido_fs::path::bytes_of_os(&name));
+        }
+        let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(out.names.len())) else {
+            return Err(std::io::Error::other("directory listing too large"));
+        };
+        out.items.push((start, end, ft.is_dir()));
+    }
+    let names = &out.names;
+    out.items.sort_unstable_by(|a, b| {
+        names[a.0 as usize..a.1 as usize].cmp(&names[b.0 as usize..b.1 as usize])
+    });
+    Ok(out)
+}
+
+/// The directories (empty for the top, else ending in `/`) that hold the
+/// tracked paths `entries` and that the pathspec may reach, sorted.
+fn tracked_dirs<'e>(entries: &'e [Entry], pathspec: &Pathspec) -> Vec<&'e [u8]> {
+    let mut dirs: Vec<&[u8]> = vec![b""];
+    // The paths below a directory are next to each other in the index:
+    // the directories of a path that are not those of the one before are
+    // new.
+    let mut last: &[u8] = b"";
+    for e in entries {
+        let p = e.path();
+        let Some(slash) = p.iter().rposition(|&b| b == b'/') else {
+            continue;
+        };
+        let dir = &p[..=slash];
+        if dir == last {
+            continue;
+        }
+        let common = dir
+            .iter()
+            .zip(last)
+            .position(|(a, b)| a != b)
+            .unwrap_or(dir.len().min(last.len()));
+        // The new directories end after the last `/` both share.
+        let from = dir[..common]
+            .iter()
+            .rposition(|&b| b == b'/')
+            .map_or(0, |i| i + 1);
+        for (i, &b) in dir.iter().enumerate().skip(from) {
+            if b == b'/' {
+                let d = &dir[..=i];
+                if pathspec.is_empty()
+                    || pathspec.dir_interest(&d[..d.len() - 1]) != DirInterest::None
+                {
+                    dirs.push(d);
+                }
+            }
+        }
+        last = dir;
+    }
+    dirs.sort_unstable();
+    dirs.dedup();
+    dirs
+}
+
+/// A slot of [`Prefetch`].
+enum Slot {
+    /// Not read yet.
+    Pending,
+    /// Read (`None`: it failed, the walk reads it again for the error).
+    Ready(Option<Box<Listing>>),
+    /// Taken by the walk.
+    Taken,
+}
+
+struct PrefetchState {
+    slots: Vec<Slot>,
+    /// The next directory a reader takes.
+    next: usize,
+    /// The furthest directory the walk has asked for.
+    wanted: usize,
+    stop: bool,
+}
+
+/// Directory listings read ahead of [`Walk::walk_all`] by other threads.
+struct Prefetch<'e> {
+    dirs: Vec<&'e [u8]>,
+    state: std::sync::Mutex<PrefetchState>,
+    /// Signalled when a listing is ready.
+    ready: std::sync::Condvar,
+    /// Signalled when the walk asks for more (or stops).
+    more: std::sync::Condvar,
+}
+
+impl<'e> Prefetch<'e> {
+    fn new(dirs: Vec<&'e [u8]>) -> Self {
+        let slots = dirs.iter().map(|_| Slot::Pending).collect();
+        Prefetch {
+            dirs,
+            state: std::sync::Mutex::new(PrefetchState {
+                slots,
+                next: 0,
+                wanted: 0,
+                stop: false,
+            }),
+            ready: std::sync::Condvar::new(),
+            more: std::sync::Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, PrefetchState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A reader: takes the directories in order, at most
+    /// [`PREFETCH_WINDOW`] beyond what the walk has asked for.
+    fn work(&self, root: &Path, precompose: Precompose) {
+        loop {
+            let i = {
+                let mut st = self.lock();
+                loop {
+                    if st.stop || st.next >= self.dirs.len() {
+                        return;
+                    }
+                    if st.next <= st.wanted + PREFETCH_WINDOW {
+                        break;
+                    }
+                    st = self
+                        .more
+                        .wait(st)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+                st.next += 1;
+                st.next - 1
+            };
+            let got = read_listing(&os_path(root, self.dirs[i]), precompose)
+                .ok()
+                .map(Box::new);
+            let mut st = self.lock();
+            if matches!(st.slots[i], Slot::Pending) {
+                st.slots[i] = Slot::Ready(got);
+            }
+            drop(st);
+            self.ready.notify_all();
+        }
+    }
+
+    /// The listing of `dir` if it is one of the directories read ahead
+    /// (and read without error); waits for it.
+    fn take(&self, dir: &[u8]) -> Option<Listing> {
+        let i = self.dirs.binary_search(&dir).ok()?;
+        let mut st = self.lock();
+        if i > st.wanted {
+            st.wanted = i;
+            self.more.notify_all();
+        }
+        loop {
+            match std::mem::replace(&mut st.slots[i], Slot::Taken) {
+                Slot::Ready(got) => return got.map(|b| *b),
+                Slot::Taken => return None,
+                Slot::Pending => {
+                    st.slots[i] = Slot::Pending;
+                    st = self
+                        .ready
+                        .wait(st)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+            }
+        }
+    }
+
+    fn stop(&self) {
+        self.lock().stop = true;
+        self.more.notify_all();
+    }
+}
+
+/// Stops the readers of a [`Prefetch`] when dropped.
+struct StopOnDrop<'p, 'e>(&'p Prefetch<'e>);
+
+impl Drop for StopOnDrop<'_, '_> {
+    fn drop(&mut self) {
+        self.0.stop();
     }
 }
 
@@ -698,4 +965,113 @@ where
     // before the index is written need not read it again.
     checker.note_clean(&entry);
     Ok(Some(entry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferabido_index::{AddOptions, Mode, Stage};
+    use ferabido_pathspec::ParseOptions;
+
+    fn walk_tree(
+        root: &Path,
+        index: &Index,
+        threads: Option<usize>,
+    ) -> (Vec<(Vec<u8>, bool)>, Vec<String>) {
+        let pathspec = Pathspec::parse(Vec::<&str>::new(), &ParseOptions::default()).unwrap();
+        let mut excludes = Excludes::new(root);
+        excludes.set_per_directory(b".gitignore".to_vec());
+        let mut walk = Walk {
+            root: root.to_path_buf(),
+            index,
+            pathspec: &pathspec,
+            matcher: |p: &[u8], _: Option<&mut [bool]>| pathspec.match_path(p),
+            excludes,
+            force: false,
+            seen: Vec::new(),
+            found: Vec::new(),
+            ignored: Vec::new(),
+            names: None,
+            precompose: Precompose::default(),
+            is_main_git_dir: &|_| false,
+            unreadable: Vec::new(),
+        };
+        match threads {
+            Some(n) => walk.walk_all(n),
+            None => walk.walk(b"", false),
+        }
+        (walk.found, walk.excludes.take_warnings())
+    }
+
+    /// The walk with directories read ahead finds what the plain one
+    /// finds, in the same order, and per-directory ignore files missing
+    /// from a listing are not looked for (nor do they go unread when
+    /// present).
+    #[test]
+    fn read_ahead_finds_the_same() {
+        let root = std::env::temp_dir().join(format!("ferabido-add-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut index = Index::new(ferabido_hash::HashKind::Sha1);
+        let id = ferabido_hash::HashKind::Sha1.null();
+        let mut entries = Vec::new();
+        for i in 0..(PREFETCH_MIN_DIRS + 40) {
+            let dir = root.join(format!("d{i:03}")).join("sub");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("t"), b"t").unwrap();
+            std::fs::write(dir.join(format!("u{i}")), b"u").unwrap();
+            std::fs::write(dir.join("x.log"), b"l").unwrap();
+            entries.push(Entry::new(
+                format!("d{i:03}/sub/t").into_bytes(),
+                Stage::MERGED,
+                Mode::FILE,
+                id,
+            ));
+            entries.push(Entry::new(
+                format!("d{i:03}.t").into_bytes(),
+                Stage::MERGED,
+                Mode::FILE,
+                id,
+            ));
+            std::fs::write(root.join(format!("d{i:03}.t")), b"t").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), b"*.log\n").unwrap();
+        std::fs::write(root.join("d007/.gitignore"), b"u7\n").unwrap();
+        std::fs::write(root.join("d009/sub/.gitignore"), b"!x.log\n").unwrap();
+        std::fs::create_dir_all(root.join("new/deep")).unwrap();
+        std::fs::write(root.join("new/deep/f"), b"f").unwrap();
+        index.add_all(entries, AddOptions::default()).unwrap();
+
+        let (plain, plain_warn) = walk_tree(&root, &index, None);
+        let (ahead, ahead_warn) = walk_tree(&root, &index, Some(3));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(plain, ahead);
+        assert_eq!(plain_warn, ahead_warn);
+        let found: Vec<&[u8]> = plain.iter().map(|(p, _)| p.as_slice()).collect();
+        assert!(found.contains(&&b"d008/sub/u8"[..]));
+        assert!(!found.contains(&&b"d007/sub/u7"[..]));
+        assert!(found.contains(&&b"d009/sub/x.log"[..]));
+        assert!(!found.contains(&&b"d008/sub/x.log"[..]));
+        assert!(found.contains(&&b"new/deep/f"[..]));
+        assert_eq!(found.len(), PREFETCH_MIN_DIRS + 40 - 1 + 1 + 3 + 1);
+    }
+
+    #[test]
+    fn tracked_dirs_lists_each_directory_once() {
+        let mut index = Index::new(ferabido_hash::HashKind::Sha1);
+        let id = ferabido_hash::HashKind::Sha1.null();
+        let paths = [
+            "a.b/x", "a/b/c/d", "a/b/e", "a/bc/f", "a/g", "top", "z/y/x/w",
+        ];
+        let entries = paths
+            .iter()
+            .map(|p| Entry::new(p.as_bytes().to_vec(), Stage::MERGED, Mode::FILE, id))
+            .collect();
+        index.add_all(entries, AddOptions::default()).unwrap();
+        let pathspec = Pathspec::parse(Vec::<&str>::new(), &ParseOptions::default()).unwrap();
+        let dirs = tracked_dirs(index.entries(), &pathspec);
+        let want: Vec<&[u8]> = vec![
+            b"", b"a.b/", b"a/", b"a/b/", b"a/b/c/", b"a/bc/", b"z/", b"z/y/", b"z/y/x/",
+        ];
+        assert_eq!(dirs, want);
+    }
 }

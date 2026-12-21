@@ -92,6 +92,25 @@ impl Excludes {
         self.per_dir.clear();
     }
 
+    /// The name of the per-directory file, if one is read.
+    #[must_use]
+    pub fn per_directory_name(&self) -> Option<&[u8]> {
+        self.per_dir_name.as_deref()
+    }
+
+    /// Records that the directory `dir` (empty or ending in `/`) has no
+    /// per-directory file, for a caller that has just listed it: the file
+    /// is not looked for. A file given by
+    /// [`Excludes::set_per_directory_contents`] is still used.
+    pub fn note_no_per_directory_file(&mut self, dir: &[u8]) {
+        if self.per_dir_name.is_some()
+            && !self.per_dir_override.contains_key(dir)
+            && !self.per_dir.contains_key(dir)
+        {
+            self.per_dir.insert(dir.to_vec(), None);
+        }
+    }
+
     /// Uses `data` as the per-directory file of `dir` (empty or ending in
     /// `/`) instead of reading it from the work tree, for a file that is
     /// marked skip-worktree in the index.

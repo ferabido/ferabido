@@ -193,6 +193,15 @@ fn prehash_threads(repo: &Repo) -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
 }
 
+/// The threads that read directories ahead of the walk for untracked
+/// files (besides the walk's own; none with `core.preloadIndex=false`).
+fn walk_threads(repo: &Repo) -> usize {
+    match prehash_threads(repo) {
+        1 => 0,
+        n => (n - 1).max(1),
+    }
+}
+
 /// The empty intent-to-add entry for the new file `path` (`-N`).
 fn intent_entry(repo: &Repo, checker: &Checker, path: &[u8]) -> Result<Option<Entry>, Die> {
     let Ok(Some(meta)) = checker.lstat(path) else {
@@ -613,7 +622,7 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
         if walk.names.is_some() {
             walk.walk_typed_directories();
         }
-        walk.walk(b"", false);
+        walk.walk_all(walk_threads(&repo));
         for w in walk.excludes.take_warnings() {
             eprintln!("warning: {w}");
         }
