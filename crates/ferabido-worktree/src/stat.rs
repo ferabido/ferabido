@@ -1130,8 +1130,24 @@ pub fn smudge_racy_entries_with(
     index: &mut Index,
     reference: Time,
     checker: &Checker,
-    mut before: impl FnMut(&Entry),
+    before: impl FnMut(&Entry),
 ) -> io::Result<usize> {
+    let smudge = racy_entries_to_smudge(index, reference, checker, before)?;
+    smudge_entries(index, &smudge);
+    Ok(smudge.len())
+}
+
+/// The positions of the entries [`smudge_racy_entries_with`] smudges,
+/// found without changing `index` ([`smudge_entries`] smudges them).
+///
+/// # Errors
+/// If a work tree file cannot be read.
+pub fn racy_entries_to_smudge(
+    index: &Index,
+    reference: Time,
+    checker: &Checker,
+    mut before: impl FnMut(&Entry),
+) -> io::Result<Vec<usize>> {
     let mut smudge = Vec::new();
     // Files read without conversion are hashed after the loop, together
     // and on several threads: (position, entry, stat data).
@@ -1171,13 +1187,18 @@ pub fn smudge_racy_entries_with(
             smudge.push(plain[i].0);
         }
     }
-    for &pos in &smudge {
+    Ok(smudge)
+}
+
+/// Smudges the entries of `index` at `positions` (see
+/// [`racy_entries_to_smudge`]): their cached size becomes 0.
+pub fn smudge_entries(index: &mut Index, positions: &[usize]) {
+    for &pos in positions {
         if let Some(e) = index.entry_mut(pos) {
             e.stat.size = 0;
             e.set_fsmonitor_valid(false);
         }
     }
-    Ok(smudge.len())
 }
 
 /// [`Checker::preload`] apart from its checker ([`Checker::preloader`]).

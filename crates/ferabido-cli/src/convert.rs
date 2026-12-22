@@ -154,6 +154,28 @@ pub fn conversion_die(e: ferabido_porcelain::Error) -> Die {
 /// The library's converter as the command line uses it.
 pub type Inner = wc::Converter<Arc<ObjectDatabase>, Rc<Index>>;
 
+/// Reads the repository's index file for [`Converter::worktree`] (and
+/// [`wc::Converter::reload_index_with`]). Sparse directory entries stay
+/// (their `.gitattributes` are read when a path below them is looked up).
+pub fn index_loader(repo: &Repo) -> impl FnOnce() -> Option<Index> + 'static {
+    let path = repo
+        .setup
+        .cwd
+        .join(crate::index_config::index_path(&repo.setup.git_dir));
+    let hash = repo.hash;
+    move || {
+        crate::sparse_index::read_file(
+            path,
+            hash,
+            &ReadOptions {
+                keep_sparse: true,
+                ..ReadOptions::default()
+            },
+        )
+        .ok()
+    }
+}
+
 /// A shared [`Converter`] that derefs to the library's converter (for
 /// library functions that take one).
 pub struct Shared(pub Rc<Converter>);
@@ -220,28 +242,8 @@ impl Converter {
     /// # Errors
     /// Invalid configuration.
     pub fn worktree(repo: &Repo) -> Result<Converter, Die> {
-        let path = repo
-            .setup
-            .cwd
-            .join(crate::index_config::index_path(&repo.setup.git_dir));
-        let hash = repo.hash;
         let c = Converter::base(repo, Order::WorkTreeFirst, true)?;
-        // Sparse directory entries stay (their `.gitattributes` are read
-        // when a path below them is looked up).
-        Ok(Converter(
-            c.0.load_index_with(move || {
-                crate::sparse_index::read_file(
-                    path,
-                    hash,
-                    &ReadOptions {
-                        keep_sparse: true,
-                        ..ReadOptions::default()
-                    },
-                )
-                .ok()
-            }),
-            c.1,
-        ))
+        Ok(Converter(c.0.load_index_with(index_loader(repo)), c.1))
     }
 
     /// For checking out the entries of `index` while switching trees

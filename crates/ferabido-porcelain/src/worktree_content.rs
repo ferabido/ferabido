@@ -576,6 +576,29 @@ where
     /// are read afresh.
     pub fn use_index(&self, index: &Index) {
         *self.index.borrow_mut() = IndexSlot::Owned(Box::new(index.clone()));
+        self.forget_index_reads();
+    }
+
+    /// [`Converter::use_index`] without a copy: `index` is shared with the
+    /// caller until [`Converter::reload_index_with`], which a caller that
+    /// is to change the index calls first (copying the index of 845,000
+    /// entries a fast-forward has just built cost 100 MB and 50 ms).
+    pub fn share_index(&self, index: I) {
+        *self.index.borrow_mut() = IndexSlot::Given(index);
+        self.forget_index_reads();
+    }
+
+    /// Loads the index with `load`, on first use, from now on: for a
+    /// caller about to write the index file the converter is to read
+    /// (see [`Converter::share_index`]). `.gitattributes` and the CR LF
+    /// check are read afresh.
+    pub fn reload_index_with(&self, load: impl FnOnce() -> Option<Index> + 'static) {
+        *self.index.borrow_mut() = IndexSlot::Lazy(Some(Box::new(load)));
+        self.forget_index_reads();
+    }
+
+    /// Forgets what was read from the index in use (after it changed).
+    fn forget_index_reads(&self) {
         *self.snapshot.borrow_mut() = None;
         self.sparse_read.borrow_mut().clear();
         *self.lookup.borrow_mut() = None;

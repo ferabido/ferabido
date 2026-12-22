@@ -808,14 +808,16 @@ impl Session<'_> {
         let applied = plan.apply(repo.odb(), &wt, &conv);
         crate::sparse::print_warnings(&applied.sparse_warnings, true);
         let mut index = applied.index;
-        repo.converter()?.use_index(&index);
         if let Some(result) = result {
+            repo.converter()?.use_index(&index);
             add_conflicts(&mut index, result)?;
+            if let Some(reference) = mtime {
+                let _ = smudge_racy_entries(&mut index, reference, &checker);
+            }
+            crate::switch_branch::write_index(repo, &index, lock)?;
+        } else {
+            crate::switch_branch::smudge_and_write_index(repo, index, mtime, &checker, lock)?;
         }
-        if let Some(reference) = mtime {
-            let _ = smudge_racy_entries(&mut index, reference, &checker);
-        }
-        crate::switch_branch::write_index(repo, &index, lock)?;
         if !applied.errors.is_empty() {
             for e in &applied.errors {
                 eprintln!("error: {e}");
@@ -1024,12 +1026,7 @@ impl session::Host for Session<'_> {
         let conv = crate::convert::Converter::checkout(repo, plan.index())?;
         let applied = plan.apply(repo.odb(), &wt, &conv);
         crate::sparse::print_warnings(&applied.sparse_warnings, true);
-        let mut index = applied.index;
-        repo.converter()?.use_index(&index);
-        if let Some(reference) = mtime {
-            let _ = smudge_racy_entries(&mut index, reference, &checker);
-        }
-        crate::switch_branch::write_index(repo, &index, lock)?;
+        crate::switch_branch::smudge_and_write_index(repo, applied.index, mtime, &checker, lock)?;
         if !applied.errors.is_empty() {
             for e in &applied.errors {
                 eprintln!("error: {e}");

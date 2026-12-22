@@ -15,7 +15,7 @@ use std::io::Write as _;
 
 use ferabido_fs::LockFile;
 use ferabido_hash::ObjectId;
-use ferabido_index::{Entry, Index, Stage};
+use ferabido_index::{Entry, Index, Stage, Time};
 use ferabido_object::ObjectKind;
 use ferabido_refs::files::FilesStore;
 use ferabido_refs::{RefStore, RefUpdate, Target as RefTarget, Transaction};
@@ -234,6 +234,34 @@ pub fn refresh_stat_repo(repo: &Repo, index: &mut Index, checker: &Checker) {
         crate::small_pages_from_now();
     }
     ferabido_porcelain::switch::refresh_stat_threads(index, checker, threads);
+}
+
+/// Writes `index`, which a checkout just built from the index read when
+/// the file had mtime `mtime`, after smudging its racily clean entries
+/// ([`ferabido_worktree::stat::smudge_racy_entries`]). The repository's
+/// converter reads `index` from now on, as after
+/// [`ferabido_porcelain::worktree_content::Converter::use_index`]: shared
+/// while the racy files are compared, then the written file.
+pub fn smudge_and_write_index(
+    repo: &Repo,
+    index: Index,
+    mtime: Option<Time>,
+    checker: &Checker,
+    lock: LockFile,
+) -> Result<(), Die> {
+    let conv = repo.converter()?;
+    let index = std::rc::Rc::new(index);
+    conv.share_index(std::rc::Rc::clone(&index));
+    let smudge = mtime
+        .and_then(|reference| {
+            ferabido_worktree::stat::racy_entries_to_smudge(&index, reference, checker, |_| {}).ok()
+        })
+        .unwrap_or_default();
+    // Nothing reads the index through the converter before the write.
+    conv.reload_index_with(crate::convert::index_loader(repo));
+    let mut index = std::rc::Rc::try_unwrap(index).unwrap_or_else(|i| (*i).clone());
+    ferabido_worktree::stat::smudge_entries(&mut index, &smudge);
+    write_index(repo, &index, lock)
 }
 
 /// Writes `index` into the held `index.lock` and commits it.
