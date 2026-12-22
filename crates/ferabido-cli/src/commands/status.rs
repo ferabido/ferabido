@@ -720,7 +720,7 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
             // The comparison with `HEAD` has trees to read: it runs while
             // the files are examined, not after.
             let preloader = checker.preloader();
-            let stats = s.spawn(move || preloader.run(index.entries(), threads));
+            let stats = s.spawn(move || preloader.run_checked(index.entries(), threads));
             let heads = head_changes(&repo, &base_tree, index);
             let metas = match stats.join() {
                 Ok(metas) => metas,
@@ -728,7 +728,7 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
             };
             (metas, heads)
         } else {
-            let metas = checker.preload(index.entries(), threads);
+            let metas = checker.preload_checked(index.entries(), threads);
             let heads = if unborn {
                 Ok(Vec::new())
             } else {
@@ -736,7 +736,8 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
             };
             (metas, heads)
         };
-        let statuses = compare_worktree(index, &checker, &metas);
+        let (metas, clean) = metas;
+        let statuses = compare_worktree(index, &checker, &metas, &clean);
         let walked = walker.map(|h| match h.join() {
             Ok(r) => r,
             Err(panic) => std::panic::resume_unwind(panic),
@@ -1056,22 +1057,29 @@ struct WorktreeStatus {
 }
 
 /// Compares the stage-0 entries of `index` with their work tree files
-/// (`metas`, the `lstat` data by index position). A file that cannot be
+/// (`metas`, the `lstat` data by index position; `clean`, the entries
+/// the stat threads found certainly unchanged). A file that cannot be
 /// read counts as modified.
 fn compare_worktree(
     index: &ferabido_index::Index,
     checker: &Checker,
     metas: &[Option<FileStat>],
+    clean: &[bool],
 ) -> WorktreeStatus {
     let mut out = WorktreeStatus {
         status: vec![None; index.len()],
         refresh: Vec::new(),
     };
-    for (pos, (e, meta)) in index.entries().iter().zip(metas).enumerate() {
+    for (pos, ((e, meta), &clean)) in index.entries().iter().zip(metas).zip(clean).enumerate() {
         if e.stage().is_conflict() || e.flags.intent_to_add || e.mode.is_gitlink() {
             continue;
         }
-        let status = if e.flags.skip_worktree || e.flags.assume_valid || checker.fsmonitor_valid(e)
+        // The stat threads found the file unchanged (what `check_stat`
+        // would say, without looking at every entry again here).
+        let status = if clean
+            || e.flags.skip_worktree
+            || e.flags.assume_valid
+            || checker.fsmonitor_valid(e)
         {
             Status::Unchanged
         } else {
