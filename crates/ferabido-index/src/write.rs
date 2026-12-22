@@ -87,6 +87,31 @@ pub(crate) fn write(index: &Index, opts: &WriteOptions, content: Content<'_>) ->
 /// not held in memory as a whole.
 pub(crate) type Sink<'a> = &'a mut dyn FnMut(&[u8]) -> std::io::Result<()>;
 
+/// The entries [`write_to`] writes: all of the index's (not listed again:
+/// a list of 845,000 references costs 13 MB), or a split index's own.
+enum Listed<'a> {
+    All(&'a [Entry]),
+    /// `true`: written without a name.
+    Own(Vec<(&'a Entry, bool)>),
+}
+
+impl<'a> Listed<'a> {
+    fn len(&self) -> usize {
+        match self {
+            Listed::All(all) => all.len(),
+            Listed::Own(own) => own.len(),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&'a Entry, bool)> + '_ {
+        let (all, own) = match self {
+            Listed::All(all) => (Some(all.iter().map(|e| (e, false))), None),
+            Listed::Own(own) => (None, Some(own.iter().copied())),
+        };
+        all.into_iter().flatten().chain(own.into_iter().flatten())
+    }
+}
+
 /// What is held back before the finished part of the file goes to the sink.
 const FLUSH_AT: usize = 1 << 20;
 
@@ -101,11 +126,9 @@ pub(crate) fn write_to(
     let kind = index.kind;
     let version = index.write_version(opts);
     let is_shared = matches!(content, Content::Shared);
-    let (entries, link): (Vec<(&Entry, bool)>, Option<Vec<u8>>) = match content {
-        Content::Whole | Content::Shared => {
-            (index.entries.iter().map(|e| (e, false)).collect(), None)
-        }
-        Content::Split(own, link) => (own, Some(link)),
+    let (entries, link) = match content {
+        Content::Whole | Content::Shared => (Listed::All(&index.entries), None),
+        Content::Split(own, link) => (Listed::Own(own), Some(link)),
     };
     // Room for the whole file, so that it is not copied while it grows
     // (reserved pages that are not written to cost no memory).
@@ -115,7 +138,7 @@ pub(crate) fn write_to(
         (1 << 20)
             + entries
                 .iter()
-                .map(|(e, nameless)| 80 + if *nameless { 0 } else { e.path.len() })
+                .map(|(e, nameless)| 80 + if nameless { 0 } else { e.path.len() })
                 .sum::<usize>()
     });
     // What went to the sink already, and its checksum so far.
@@ -138,7 +161,7 @@ pub(crate) fn write_to(
     // (offset, count) per block of the offset table.
     let mut blocks: Vec<(usize, usize)> = Vec::new();
     let mut prev_path: &[u8] = &[];
-    for (i, &(e, nameless)) in entries.iter().enumerate() {
+    for (i, (e, nameless)) in entries.iter().enumerate() {
         let name: &[u8] = if nameless { b"" } else { &e.path };
         let start = out.len();
         let block_start = block_size.is_some_and(|n| i % n == 0);
