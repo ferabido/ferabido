@@ -261,7 +261,23 @@ pub fn smudge_and_write_index(
     conv.reload_index_with(crate::convert::index_loader(repo));
     let mut index = std::rc::Rc::try_unwrap(index).unwrap_or_else(|i| (*i).clone());
     ferabido_worktree::stat::smudge_entries(&mut index, &smudge);
-    write_index(repo, &index, lock)
+    write_index(repo, &index, lock)?;
+    drop_aside(index);
+    Ok(())
+}
+
+/// Drops `index` on another thread: freeing the entries of a large index
+/// one by one is time the command would spend just before it ends (two
+/// indexes of 845,000 entries took 40 ms at the end of a fast-forward of
+/// winget-pkgs).
+pub fn drop_aside(index: Index) {
+    if index.len() < 100_000 {
+        return;
+    }
+    // Without a thread the index goes here, with the closure.
+    let _ = std::thread::Builder::new()
+        .name("ferabido-drop".into())
+        .spawn(move || drop(index));
 }
 
 /// Writes `index` into the held `index.lock` and commits it.

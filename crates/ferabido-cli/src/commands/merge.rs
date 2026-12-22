@@ -805,6 +805,7 @@ impl Session<'_> {
         crate::sparse_index::unpacked();
         let conv = crate::convert::Converter::checkout(repo, plan.index())?;
         let applied = plan.apply(repo.odb(), &wt, &conv);
+        crate::switch_branch::drop_aside(index);
         crate::sparse::print_warnings(&applied.sparse_warnings, true);
         let mut index = applied.index;
         if let Some(result) = result {
