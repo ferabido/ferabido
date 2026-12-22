@@ -936,10 +936,9 @@ pub fn plan(
     // merged in without a set (the sort is cheap, two runs).
     u.result
         .sort_by(|a, b| (a.path(), a.stage()).cmp(&(b.path(), b.stage())));
-    let mut out = index.clone_empty();
-    // Like git, a result of unpacking trees has no resolve undo records.
-    out.clear_resolve_undo();
-    out.set_cache_tree(None);
+    // Like git, a result of unpacking trees has no resolve undo records;
+    // its cache tree is built below.
+    let mut out = index.clone_empty_bare();
     let add = AddOptions {
         ok_to_replace: true,
         skip_df_check: false,
@@ -1286,10 +1285,9 @@ fn three_way(
         return Err(Error::Rejected(u.rejection));
     }
     u.apply_sparse()?;
-    let mut out = index.clone_empty();
-    // Like git, a result of unpacking trees has no resolve undo records.
-    out.clear_resolve_undo();
-    out.set_cache_tree(None);
+    // Like git, a result of unpacking trees has no resolve undo records;
+    // its cache tree is built below (without conflicts).
+    let mut out = index.clone_empty_bare();
     let add = AddOptions {
         ok_to_replace: true,
         skip_df_check: true,

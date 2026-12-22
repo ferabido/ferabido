@@ -64,6 +64,30 @@ impl Index {
         self.clone_without_entries()
     }
 
+    /// [`Index::clone_empty`] without the cache tree and the resolve undo
+    /// records too: for an index built anew from entries, which has
+    /// neither (the cache tree of an index with 845,000 entries took
+    /// 3% of a fast-forward to copy and drop again).
+    pub fn clone_empty_bare(&self) -> Index {
+        Index {
+            kind: self.kind,
+            version: self.version,
+            entries: Vec::new(),
+            tree: None,
+            resolve_undo: None,
+            untracked: self.untracked.clone(),
+            split: self.split.clone(),
+            ignored: self.ignored.clone(),
+            dropped: self.dropped.clone(),
+            checksum: self.checksum,
+            sparse_origin: self.sparse_origin.clone(),
+            sparse: self.sparse,
+            fsmonitor: self.fsmonitor.clone(),
+            fsmonitor_dirty: self.fsmonitor_dirty.clone(),
+            fsmonitor_run: self.fsmonitor_run,
+        }
+    }
+
     /// A copy of the index in which the sparse directory entries `keep`
     /// does not accept (given the path with the trailing `/`) are
     /// removed, as [`Index::remove_at`] would, in one pass.
