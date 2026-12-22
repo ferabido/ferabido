@@ -1148,7 +1148,8 @@ diff ../g.out ../r.out && cat ../g.out
 /// entries changed, added and removed, a file that becomes a tree of the
 /// same name, names that sort around a tree's implicit `/`, an old blob
 /// coming back under a new path and a gitlink. Pack and bitmap are git's
-/// byte for byte.
+/// byte for byte (with a reference git that deflates like ferabido,
+/// zlib-ng; else the same but for the deflated bytes and checksums).
 #[test]
 fn repack_of_changing_trees_is_gits_byte_for_byte() {
     let fx = fixture().git(["init", "-q"]);
@@ -1172,8 +1173,25 @@ echo 4 >d/f4 && rm -r d/e && "$GIT" add d && cm seven
 "$GIT" clone -q --bare . ../g.git && cp -r ../g.git ../r.git
 "$GIT" -C ../g.git repack -adq
 "$FERABIDO" -C ../r.git repack -adq
-for f in ../g.git/objects/pack/*; do cmp "$f" "../r.git/objects/pack/${f##*/}"; done
-ls ../r.git/objects/pack | sed 's/pack-[0-9a-f]*/pack-X/'
+ls ../g.git/objects/pack | sed 's/pack-[0-9a-f]*/pack-X/' >../g.ls
+ls ../r.git/objects/pack | sed 's/pack-[0-9a-f]*/pack-X/' | tee ../r.ls
+cmp ../g.ls ../r.ls
+if "$GIT" version --build-options | grep -q zlib-ng; then
+  for f in ../g.git/objects/pack/*; do cmp "$f" "../r.git/objects/pack/${f##*/}"; done
+else
+  # A git with classic zlib deflates other bytes (and so names the pack
+  # otherwise): the same objects in the same order with the same bases,
+  # and the same bitmap and reverse index but for the checksums.
+  entries() { "$GIT" verify-pack -v "$1"/objects/pack/*.idx | awk '$2 ~ /^(commit|tree|blob|tag)$/ { $4 = $5 = ""; print }'; }
+  entries ../g.git >../g.e && entries ../r.git >../r.e && cmp ../g.e ../r.e
+  body() { tail -c +"$2" "$1" | head -c -"$3"; }
+  for x in bitmap:33:20 rev:13:40; do
+    e=${x%%:*} r=${x#*:}
+    body ../g.git/objects/pack/*.$e ${r%:*} ${r#*:} >../g.b
+    body ../r.git/objects/pack/*.$e ${r%:*} ${r#*:} >../r.b
+    cmp ../g.b ../r.b
+  done
+fi
 "#;
     let out = sh(&fx, script);
     assert!(out.contains("pack-X.bitmap"), "{out}");
