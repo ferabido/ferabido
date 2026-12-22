@@ -568,8 +568,14 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
 
     // Nothing may be in the way of a merge.
     let git_dir = repo.setup.cwd.join(&repo.setup.git_dir);
-    let (index, _) = repo.read_index()?;
-    if index.has_conflicts() {
+    // A quick walk over the entries tells mostly; the full read is for
+    // what it cannot tell (a split index) and for the read's errors.
+    let conflicts =
+        match ferabido_index::Index::file_has_conflicts(repo.index_path(), repo.hash) {
+            Some(found) => found,
+            None => repo.read_index()?.0.has_conflicts(),
+        };
+    if conflicts {
         eprintln!("error: {}", msg::UNMERGED);
         ctx.advisor(&repo.config)?
             .advise_without_footer(
@@ -579,7 +585,6 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
             .map_err(Die::Fatal)?;
         return Err(fatal(msg::UNRESOLVED));
     }
-    drop(index);
     if git_dir.join("MERGE_HEAD").exists() {
         eprintln!("error: {}", msg::MERGE_IN_PROGRESS);
         ctx.advisor(&repo.config)?

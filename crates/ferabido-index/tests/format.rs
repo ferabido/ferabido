@@ -777,3 +777,47 @@ fn file_lacks_submodules() {
     assert!(Index::file_lacks_submodules(&path, HashKind::Sha1));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The quick walk for conflicts: entries of stages 1 to 3 in any version,
+/// the split index beyond it.
+#[test]
+fn file_has_conflicts() {
+    let dir = std::env::temp_dir().join(format!("ferabido-index-conflicts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("index");
+    let has = |bytes: &[u8], kind| {
+        std::fs::write(&path, bytes).unwrap();
+        Index::file_has_conflicts(&path, kind)
+    };
+    for kind in HashKind::ALL {
+        for version in [2, 3, 4] {
+            let mut index = sample(kind);
+            index.set_version(version);
+            let mut long = entry(kind, &"x".repeat(5000), 0);
+            long.flags.intent_to_add = true;
+            index.add(long, AddOptions::default()).unwrap();
+            let plain = index.to_bytes(&WriteOptions::default());
+            assert_eq!(has(&plain, kind), Some(false), "v{version}");
+            for stage in [1, 2, 3] {
+                let mut conflicted = index.clone();
+                conflicted
+                    .add(entry(kind, "zz/conflict", stage), AddOptions::default())
+                    .unwrap();
+                let bytes = conflicted.to_bytes(&WriteOptions::default());
+                assert_eq!(has(&bytes, kind), Some(true), "v{version} stage {stage}");
+            }
+            assert_eq!(
+                has(&append_ext(&plain, kind, b"sdir", b""), kind),
+                Some(false)
+            );
+            assert_eq!(has(&append_ext(&plain, kind, b"link", b""), kind), None);
+            assert_eq!(has(&plain[..plain.len() / 2], kind), None);
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        Index::file_has_conflicts(&path, HashKind::Sha1),
+        Some(false)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

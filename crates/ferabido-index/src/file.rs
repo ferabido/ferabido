@@ -192,6 +192,19 @@ impl Index {
         }
     }
 
+    /// Whether the index file at `path` holds an entry of a conflict
+    /// (stage 1 to 3), found by a quick walk over the entry headers
+    /// instead of a full read (see [`Index::file_lacks_submodules`]). A
+    /// missing file holds none. `None` when the file cannot be read or the
+    /// walk cannot tell (a split index, anything unusual): the caller then
+    /// reads the index.
+    pub fn file_has_conflicts(path: impl AsRef<Path>, kind: HashKind) -> Option<bool> {
+        match FileData::open(path.as_ref()) {
+            Ok(data) => crate::read::has_conflict_entries(data.as_slice(), kind),
+            Err(e) => (e.kind() == io::ErrorKind::NotFound).then_some(false),
+        }
+    }
+
     /// Writes the index to `path` through `<path>.lock`: the lock is taken,
     /// the new content written and renamed over `path`. On error the lock
     /// is rolled back. A split index writes its shared index next to it.

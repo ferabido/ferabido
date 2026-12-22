@@ -209,6 +209,39 @@ fn parse_one(
 /// file. Callers then read the index in full.
 pub(crate) fn mentions_submodules(data: &[u8], kind: HashKind) -> Option<bool> {
     const GITMODULES: &[u8] = b".gitmodules";
+    let mut found = false;
+    let mut sparse = false;
+    let sdir = walk_headers(data, kind, |mode, _, path| {
+        match mode >> 12 {
+            0o16 => found = true,
+            // A sparse directory entry.
+            0o04 => sparse = true,
+            _ => {}
+        }
+        found |= path == GITMODULES;
+    })?;
+    (!sparse && !sdir).then_some(found)
+}
+
+/// Whether the index `data` holds an entry of a conflict (stage 1 to 3),
+/// found by a walk over the entry headers that builds no entries (see
+/// [`mentions_submodules`]). `None` when the walk cannot tell (a split
+/// index, anything unusual in the file).
+pub(crate) fn has_conflict_entries(data: &[u8], kind: HashKind) -> Option<bool> {
+    let mut found = false;
+    walk_headers(data, kind, |_, flags, _| {
+        found |= flags & bits::STAGE_MASK != 0;
+    })?;
+    Some(found)
+}
+
+/// Calls `f` with the mode, the flags and the path of every entry of the
+/// index `data`, walking the entry headers without building entries.
+/// Returns whether the index is a sparse index (`sdir` extension); `None`
+/// when the walk cannot go through the file: a split index (its entries
+/// live partly in the shared index) or anything unusual; `f` may have
+/// seen some entries then.
+fn walk_headers(data: &[u8], kind: HashKind, mut f: impl FnMut(u32, u16, &[u8])) -> Option<bool> {
     let hash_len = kind.byte_len();
     if data.len() < HEADER_LEN + hash_len || &data[..4] != SIGNATURE {
         return None;
@@ -222,16 +255,10 @@ pub(crate) fn mentions_submodules(data: &[u8], kind: HashKind) -> Option<bool> {
     let min_entry = STAT_LEN + hash_len + 2;
     let mut pos = HEADER_LEN;
     let mut prev_path: Vec<u8> = Vec::new();
-    let mut found = false;
     for _ in 0..count {
         let start = pos;
         let fixed = body.get(start..start + min_entry)?;
-        match be32(&fixed[24..]) >> 12 {
-            0o16 => found = true,
-            // A sparse directory entry.
-            0o04 => return None,
-            _ => {}
-        }
+        let mode = be32(&fixed[24..]);
         let flags = be16(&fixed[STAT_LEN + hash_len..]);
         pos = start + min_entry;
         if flags & bits::EXTENDED != 0 {
@@ -245,7 +272,7 @@ pub(crate) fn mentions_submodules(data: &[u8], kind: HashKind) -> Option<bool> {
             let nul = name.iter().position(|&b| b == 0)?;
             prev_path.truncate(keep);
             prev_path.extend_from_slice(&name[..nul]);
-            found |= prev_path == GITMODULES;
+            f(mode, flags, &prev_path);
             pos += used + nul + 1;
         } else {
             let name_len = usize::from(flags & bits::NAME_MASK);
@@ -254,19 +281,22 @@ pub(crate) fn mentions_submodules(data: &[u8], kind: HashKind) -> Option<bool> {
             } else {
                 rest.iter().position(|&b| b == 0)?
             };
-            found |= &rest[..len] == GITMODULES;
+            f(mode, flags, &rest[..len]);
             pos = start + ((pos - start + len + 8) & !7);
         }
     }
-    // The extensions: a split or sparse index is beyond this walk.
+    // The extensions: a split index is beyond this walk.
+    let mut sdir = false;
     while pos < body.len() {
         let header = body.get(pos..pos + 8)?;
-        if matches!(&header[..4], b"link" | b"sdir") {
-            return None;
+        match &header[..4] {
+            b"link" => return None,
+            b"sdir" => sdir = true,
+            _ => {}
         }
         pos = pos.checked_add(8 + be32(&header[4..]) as usize)?;
     }
-    (pos == body.len()).then_some(found)
+    (pos == body.len()).then_some(sdir)
 }
 
 /// Parses `count` entries starting at `pos`; returns them and the position
