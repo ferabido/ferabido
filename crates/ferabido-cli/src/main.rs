@@ -912,13 +912,18 @@ pub(crate) fn trim_code_slowly(_slowly: bool) {}
 /// (#952). `fetch` indexes a received pack as `index-pack` does, which
 /// runs without them too: a fetch with nothing new peaked at 24 MB with
 /// huge pages (git 7 MB), 17 MB without, in the same time, and a fetch of
-/// 6,000 commits of git.git took the same 4.1 s either way.
+/// 6,000 commits of git.git took the same 4.1 s either way. `clone`
+/// (whose fetch indexes the pack the same way) took the same time for a
+/// local clone of git.git, homebrew-core, nixpkgs and winget-pkgs without
+/// them and peaked lower: 96 instead of 126 MB on git.git, 469 instead of
+/// 492 MB on nixpkgs.
 #[cfg(target_os = "linux")]
 const SMALL_COMMANDS: &[&str] = &[
     "add",
     "branch",
     "check-attr",
     "check-ignore",
+    "clone",
     "commit",
     "commit-tree",
     "config",
