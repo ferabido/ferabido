@@ -201,6 +201,11 @@ pub struct Entry {
     /// counts as checked. A signature, not the data, since this is a
     /// third of an entry's size and an expanded index has an entry per file.
     pub(crate) read_stat: u32,
+    /// The in-core "up to date" mark (see [`Entry::mark_uptodate`]): a
+    /// signature of the marker's key with the blob, mode and stat data
+    /// the entry had when it was marked, 0 for none. Not part of the
+    /// entry's value.
+    pub(crate) uptodate: u64,
 }
 
 /// A non-zero signature of `stat`: its fields as five words, each mixed
@@ -222,6 +227,13 @@ pub(crate) fn stat_signature(stat: &Stat) -> u32 {
         h = (r as u64) ^ ((r >> 64) as u64);
     }
     ((h >> 32) as u32 ^ h as u32) | 1
+}
+
+/// Mixes `w` into `h` with one wide multiplication (as [`stat_signature`]).
+fn mix(h: u64, w: u64) -> u64 {
+    const K1: u64 = 0xa076_1d64_78bd_642f;
+    let r = u128::from(h ^ w) * u128::from(K1);
+    (r as u64) ^ ((r >> 64) as u64)
 }
 
 impl PartialEq for Entry {
@@ -261,6 +273,7 @@ impl Entry {
             base: 0,
             fsm_valid: false,
             read_stat: 0,
+            uptodate: 0,
         }
     }
 
@@ -277,6 +290,7 @@ impl Entry {
             base: 0,
             fsm_valid: false,
             read_stat: 0,
+            uptodate: 0,
         }
     }
 
@@ -289,6 +303,48 @@ impl Entry {
                 0 => self.stat != Stat::default(),
                 sig => sig != stat_signature(&self.stat),
             }
+    }
+
+    /// Marks the entry as up to date for the holder of `key` (git's
+    /// in-core `CE_UPTODATE`): its work tree file was just found
+    /// unchanged, or written. The mark holds while the entry keeps its
+    /// blob, mode and stat data; copies of the entry carry it. `key` tells
+    /// the markers apart (a mark of another key does not count); it is not
+    /// 0.
+    pub fn mark_uptodate(&mut self, key: u64) {
+        self.uptodate = self.uptodate_signature(key);
+    }
+
+    /// Whether the entry has a mark of [`Entry::mark_uptodate`] for `key`
+    /// and still the blob, mode and stat data it had then.
+    #[must_use]
+    pub fn is_marked_uptodate(&self, key: u64) -> bool {
+        self.uptodate != 0 && self.uptodate == self.uptodate_signature(key)
+    }
+
+    /// A non-zero signature of `key` with the blob, mode and stat data: a
+    /// change of any of them changes it but by a chance of one in 2^64,
+    /// where keeping the data itself for a check would add a third to
+    /// the size of each entry (or a map by path of every file).
+    fn uptodate_signature(&self, key: u64) -> u64 {
+        let st = &self.stat;
+        let pair = |a: u32, b: u32| u64::from(a) | (u64::from(b) << 32);
+        let mut h = mix(key, pair(st.ctime.secs, st.ctime.nsecs));
+        for w in [
+            pair(st.mtime.secs, st.mtime.nsecs),
+            pair(st.dev, st.ino),
+            pair(st.uid, st.gid),
+            pair(st.size, self.mode.0),
+        ] {
+            h = mix(h, w);
+        }
+        let id = self.id.as_bytes();
+        for chunk in id.chunks(8) {
+            let mut b = [0u8; 8];
+            b[..chunk.len()].copy_from_slice(chunk);
+            h = mix(h, u64::from_le_bytes(b));
+        }
+        mix(h, id.len() as u64) | 1
     }
 
     /// Marks the entry valid or invalid for the file system monitor.
@@ -596,6 +652,32 @@ fn hfs_equivalent(c: &[u8], name: &[u8]) -> bool {
 #[cfg(test)]
 mod signature_tests {
     use super::*;
+
+    #[test]
+    fn uptodate_mark_holds_while_the_entry_is_unchanged() {
+        let id = ObjectId::from_hex_any(b"0123456789abcdef0123456789abcdef01234567").expect("hex");
+        let mut e = Entry::new("a", Stage::MERGED, Mode::FILE, id);
+        e.stat.size = 3;
+        e.stat.mtime.secs = 1_700_000_000;
+        assert!(!e.is_marked_uptodate(7), "not marked");
+        e.mark_uptodate(7);
+        assert!(e.is_marked_uptodate(7));
+        assert!(!e.is_marked_uptodate(8), "another marker's key");
+        assert!(e.clone().is_marked_uptodate(7), "copies carry the mark");
+        let unchanged = e.clone();
+        let mut changed = [e.clone(), e.clone(), e.clone(), e.clone(), e.clone()];
+        changed[0].stat.size = 4;
+        changed[1].stat.mtime.nsecs = 1;
+        changed[2].stat.ino = 9;
+        changed[3].mode = Mode::EXECUTABLE;
+        changed[4].id =
+            ObjectId::from_hex_any(b"1123456789abcdef0123456789abcdef01234567").expect("hex");
+        for c in &changed {
+            assert!(!c.is_marked_uptodate(7), "{:?}", c.stat);
+            assert!(*c != unchanged);
+        }
+        assert!(e == unchanged, "the mark is not part of the value");
+    }
 
     #[test]
     fn fsmonitor_valid_follows_the_stat_data() {

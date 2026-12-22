@@ -380,6 +380,7 @@ fn parse_entries(
             base: 0,
             fsm_valid: false,
             read_stat: crate::entry::stat_signature(&stat),
+            uptodate: 0,
         });
     }
     Ok(pos)

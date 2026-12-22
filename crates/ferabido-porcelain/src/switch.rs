@@ -73,7 +73,11 @@ pub fn refresh_stat_paths(
             continue;
         }
         match checker.check(e) {
-            Ok(Status::Unchanged) => checker.note_uptodate(e),
+            Ok(Status::Unchanged) => {
+                if let Some(entry) = index.entry_mut(pos) {
+                    checker.note_uptodate(entry);
+                }
+            }
             Ok(Status::StatOnly) => {
                 if let Ok(Some(meta)) = checker.lstat(e.path()) {
                     if let Some(entry) = index.entry_mut(pos) {
@@ -99,7 +103,6 @@ pub fn refresh_stat_threads(index: &mut Index, checker: &Checker, threads: usize
     } else {
         Vec::new()
     };
-    checker.reserve_uptodate(index.len());
     for pos in 0..index.len() {
         let e = &index.entries()[pos];
         if e.stage() != Stage::MERGED
@@ -111,7 +114,11 @@ pub fn refresh_stat_threads(index: &mut Index, checker: &Checker, threads: usize
             continue;
         }
         match checker.check_preloaded(e, preloaded.get(pos).and_then(Option::as_ref)) {
-            Ok(Status::Unchanged) => checker.note_uptodate(e),
+            Ok(Status::Unchanged) => {
+                if let Some(entry) = index.entry_mut(pos) {
+                    checker.note_uptodate(entry);
+                }
+            }
             Ok(Status::StatOnly) => {
                 if let Ok(Some(meta)) = checker.lstat(e.path()) {
                     if let Some(entry) = index.entry_mut(pos) {

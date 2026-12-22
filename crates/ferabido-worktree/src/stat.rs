@@ -36,7 +36,6 @@ use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use ferabido_hash::{HashKind, ObjectId, hash_object};
 use ferabido_index::{Entry, Index, Mode, Stat, Time};
@@ -505,19 +504,17 @@ pub struct Checker {
     /// file had then. Like git's "up to date" mark, it spares reading a
     /// racily clean file more than once per process.
     verified: RefCell<HashMap<Vec<u8>, (ObjectId, u32, Stat)>>,
-    /// Entries found up to date (or written) by this process, by path:
-    /// the blob, mode and stat data the entry had then. An entry that
-    /// still has them is taken as unchanged without looking at the file
-    /// again, like git's in-core "up to date" mark.
-    uptodate: RefCell<HashMap<Arc<[u8]>, Mark>>,
+    /// The key of this checker's up-to-date marks on entries
+    /// ([`Checker::note_uptodate`]): unique in the process, so that the
+    /// marks of another checker do not count.
+    key: u64,
     /// Whether [`Checker::note_clean`] and [`Checker::note_uptodate`]
     /// record anything ([`Checker::without_marks`]).
     marks: bool,
 }
 
-/// What an up-to-date or verified mark records: the blob, the mode and
-/// the stat data.
-type Mark = (ObjectId, u32, Stat);
+/// The key of the next [`Checker`] (see `Checker::key`).
+static NEXT_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl std::fmt::Debug for Checker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -552,7 +549,7 @@ impl Checker {
             filter: None,
             precompose: Precompose::default(),
             verified: RefCell::new(HashMap::new()),
-            uptodate: RefCell::new(HashMap::new()),
+            key: NEXT_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             marks: true,
         }
     }
@@ -560,41 +557,33 @@ impl Checker {
     /// A checker whose [`Checker::note_clean`] and
     /// [`Checker::note_uptodate`] record nothing: for a process that looks
     /// at no file again after writing it (the checkout of `clone`), where
-    /// the marks would only take memory (two maps by path of every file).
+    /// the marks would only take time (and a map by path of every file).
     #[must_use]
     pub fn without_marks(mut self) -> Checker {
         self.marks = false;
         self
     }
 
-    /// Makes room for `n` more [`Checker::note_uptodate`] calls.
-    pub fn reserve_uptodate(&self, n: usize) {
-        if !self.marks {
-            return;
-        }
-        self.uptodate.borrow_mut().reserve(n);
-    }
-
     /// Marks `entry` as up to date: its file was just found unchanged, or
     /// written, with the stat data the entry records. [`Checker::check`]
     /// and the racy smudging then take it as unchanged while the entry
     /// keeps its blob, mode and stat data. Only for code that changes no
-    /// work tree file behind the checker's back afterwards.
-    pub fn note_uptodate(&self, entry: &Entry) {
-        if !self.marks {
-            return;
+    /// work tree file behind the checker's back afterwards. The mark is
+    /// kept in the entry, like git's in-core "up to date" flag, and goes
+    /// with its copies (a merge copies the entries it keeps into the
+    /// index it builds); an index of 845,000 entries kept them in a map
+    /// by path of 100 MB before.
+    pub fn note_uptodate(&self, entry: &mut Entry) {
+        if self.marks {
+            entry.mark_uptodate(self.key);
         }
-        self.uptodate
-            .borrow_mut()
-            .insert(entry.shared_path(), (entry.id, entry.mode.0, entry.stat));
     }
 
     /// Whether `entry` was marked with [`Checker::note_uptodate`] and still
     /// has the blob, mode and stat data it had then.
     #[must_use]
     pub fn is_uptodate(&self, entry: &Entry) -> bool {
-        let map = self.uptodate.borrow();
-        !map.is_empty() && map.get(entry.path()) == Some(&(entry.id, entry.mode.0, entry.stat))
+        self.marks && entry.is_marked_uptodate(self.key)
     }
 
     /// Notes that the file of `entry` was just written from its blob and
