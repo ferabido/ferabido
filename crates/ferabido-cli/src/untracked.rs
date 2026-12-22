@@ -301,7 +301,48 @@ pub(crate) struct Walker<'a> {
     pub trace: bool,
 }
 
+/// Whether a directory the walk entered is excluded, itself or through
+/// a leading directory: worked out only when an untracked path below
+/// needs it. A clean work tree then matches no directory against the
+/// exclude patterns (on git.git 225 directories against some 250
+/// patterns, a tenth of the walk's time).
+struct DirExcluded<'p> {
+    /// The directory, without a trailing slash (empty: the top).
+    path: &'p [u8],
+    /// The directory it is in.
+    up: Option<&'p DirExcluded<'p>>,
+    value: std::cell::Cell<Option<bool>>,
+}
+
+impl<'p> DirExcluded<'p> {
+    fn known(value: bool) -> DirExcluded<'static> {
+        DirExcluded {
+            path: b"",
+            up: None,
+            value: std::cell::Cell::new(Some(value)),
+        }
+    }
+
+    fn below(path: &'p [u8], up: &'p DirExcluded<'p>) -> DirExcluded<'p> {
+        DirExcluded {
+            path,
+            up: Some(up),
+            value: std::cell::Cell::new(None),
+        }
+    }
+}
+
 impl Walker<'_> {
+    /// The value of `dir` (see [`DirExcluded`]), computed once.
+    fn dir_excluded(&mut self, dir: &DirExcluded<'_>) -> bool {
+        if let Some(v) = dir.value.get() {
+            return v;
+        }
+        let v = dir.up.is_some_and(|up| self.dir_excluded(up)) || self.excluded(dir.path, true);
+        dir.value.set(Some(v));
+        v
+    }
+
     fn excluded(&mut self, path: &[u8], is_dir: bool) -> bool {
         match self.excludes.as_deref_mut() {
             Some(ex) => ex.is_excluded(path, is_dir),
@@ -340,7 +381,13 @@ impl Walker<'_> {
             HashMap::new()
         };
         let names = self.ignore_case.then(|| NameHash::new(self.index));
-        self.walk_dir(b"", false, &mut listings, names.as_ref(), &mut out);
+        self.walk_dir(
+            b"",
+            &DirExcluded::known(false),
+            &mut listings,
+            names.as_ref(),
+            &mut out,
+        );
         if names.is_some() && self.pathspec.is_some() {
             self.walk_typed_directories(&mut listings, names.as_ref(), &mut out);
         }
@@ -367,7 +414,7 @@ impl Walker<'_> {
     fn walk_dir(
         &mut self,
         dir: &[u8],
-        parent_excluded: bool,
+        here: &DirExcluded<'_>,
         listings: &mut HashMap<Vec<u8>, Option<Listing>>,
         names: Option<&NameHash>,
         out: &mut Vec<Node>,
@@ -405,7 +452,7 @@ impl Walker<'_> {
                 if !self.selects(&path) {
                     continue;
                 }
-                let excluded = parent_excluded || self.excluded(&path, false);
+                let excluded = self.dir_excluded(here) || self.excluded(&path, false);
                 out.push(Node {
                     excluded,
                     path,
@@ -414,7 +461,7 @@ impl Walker<'_> {
                 });
                 continue;
             }
-            self.dir_entry(path, parent_excluded, listings, names, out);
+            self.dir_entry(path, here, listings, names, out);
         }
     }
 
@@ -422,8 +469,8 @@ impl Walker<'_> {
     /// an untracked directory or repository.
     fn dir_entry(
         &mut self,
-        mut path: Vec<u8>,
-        parent_excluded: bool,
+        path: Vec<u8>,
+        parent: &DirExcluded<'_>,
         listings: &mut HashMap<Vec<u8>, Option<Listing>>,
         names: Option<&NameHash>,
         out: &mut Vec<Node>,
@@ -436,11 +483,12 @@ impl Walker<'_> {
         if self.interest(&path) == DirInterest::None {
             return;
         }
-        let excluded = parent_excluded || self.excluded(&path, true);
+        let me = DirExcluded::below(&path, parent);
         let tracked_below = !self.index.dir_range(&path).is_empty()
             || names.is_some_and(|n| n.dir(&path).is_some());
         if !tracked_below && is_nested_repo(&os_path(self.root, &path)) {
             if self.selects_dir(&path) {
+                let excluded = self.dir_excluded(&me);
                 out.push(Node {
                     path,
                     excluded,
@@ -451,10 +499,13 @@ impl Walker<'_> {
             return;
         }
         if tracked_below || (!shadowing && !self.selects_dir(&path)) {
-            path.push(b'/');
-            self.walk_dir(&path, excluded, listings, names, out);
+            let mut dir = Vec::with_capacity(path.len() + 1);
+            dir.extend_from_slice(&path);
+            dir.push(b'/');
+            self.walk_dir(&dir, &me, listings, names, out);
             return;
         }
+        let excluded = self.dir_excluded(&me);
         let scan = (!excluded || self.scan_excluded).then(|| self.scan(&path, excluded));
         out.push(Node {
             path,
@@ -529,7 +580,7 @@ impl Walker<'_> {
             for (i, _) in path.iter().enumerate().filter(|(_, b)| **b == b'/') {
                 above = above || self.excluded(&path[..i], true);
             }
-            self.dir_entry(path, above, listings, names, out);
+            self.dir_entry(path, &DirExcluded::known(above), listings, names, out);
         }
         out.sort_by_key(Node::shown);
     }
