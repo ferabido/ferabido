@@ -46,6 +46,23 @@ of the workspace share one version.
   unless `core.deltaBaseCacheLimit` is set, and runs without transparent
   huge pages. A local clone of winget-pkgs went from 33.6 s to 27.4 s
   (git: 32.7 s); nixpkgs from 3.2 s to 2.5 s (git: 3.3 s).
+- `pull` and `merge` in large work trees: the up-to-date marks are kept
+  in the index entries instead of a map of paths. A fast-forward reads the
+  index once, shares it with the converter instead of copying it, and
+  frees it on another thread. `pull` looks for conflicts in the entry
+  headers only, and `rev-list` keeps excluded objects in the compact id
+  table. On winget-pkgs, `pull --ff-only` went from 2.4 s / 620 MB to
+  2.0 s / 511 MB (git: 2.6 s / 489 MB).
+- `commit` with a large index: cache tree subdirectories are found by
+  binary search instead of one scan each, and reused trees are moved,
+  not copied. The index is written without first listing its entries,
+  and commit runs without transparent huge pages. On nixpkgs, 0.22 s
+  went to 0.15 s (git: 0.26 s).
+- `status`: a small index is no longer copied for a cache that only a
+  sequence of picks uses. A directory is matched against the excludes
+  only when an untracked path below it needs it, and directories are
+  read with fewer allocations. On git.git, `status` went from 9.2 ms to
+  8.0 ms (git: 11.4 ms); on winget-pkgs from 1.9 s to 1.6 s.
 - `fetch` with nothing to fetch no longer reads the whole index when no
   submodule is configured (winget-pkgs: 196 ms to 25 ms, git: 160 ms).
 - `grep` in large work trees: threads hand over runs of files, write the
