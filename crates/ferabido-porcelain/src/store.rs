@@ -22,7 +22,7 @@ pub struct PackStore {
     /// cache for all would let only one thread read at a time. Made on
     /// first use, so a single-threaded command has just one.
     caches: [OnceLock<Mutex<DeltaBaseCache>>; CACHE_SHARDS],
-    limit: usize,
+    limit: std::sync::atomic::AtomicUsize,
 }
 
 /// The most delta base caches of one [`PackStore`].
@@ -52,7 +52,17 @@ impl PackStore {
         PackStore {
             set,
             caches: std::array::from_fn(|_| OnceLock::new()),
-            limit,
+            limit: std::sync::atomic::AtomicUsize::new(limit),
+        }
+    }
+
+    /// Delta base caches of `limit` bytes from now on; what the caches
+    /// hold is dropped.
+    pub fn set_cache_limit(&self, limit: usize) {
+        self.limit
+            .store(limit, std::sync::atomic::Ordering::Relaxed);
+        for cache in self.caches.iter().filter_map(OnceLock::get) {
+            *cache.lock().unwrap_or_else(|p| p.into_inner()) = DeltaBaseCache::new(limit);
         }
     }
 
@@ -131,7 +141,11 @@ impl ObjectStore for PackStore {
     ) -> Result<Option<RawObject>, ferabido_odb::Error> {
         ferabido_odb::check_pack_alloc(&self.set, oid)?;
         let mut cache = self.caches[cache_slot()]
-            .get_or_init(|| Mutex::new(DeltaBaseCache::new(self.limit)))
+            .get_or_init(|| {
+                Mutex::new(DeltaBaseCache::new(
+                    self.limit.load(std::sync::atomic::Ordering::Relaxed),
+                ))
+            })
             .lock()
             .expect("cache lock");
         let obj = self

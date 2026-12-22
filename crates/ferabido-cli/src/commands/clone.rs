@@ -1595,6 +1595,10 @@ fn update_submodules(
 /// The initial checkout: a one-way merge of `commit`'s tree into the
 /// empty index with the work tree updated (ferabido-unpack), then the index
 /// is written.
+/// The delta base cache of the initial checkout without
+/// `core.deltaBaseCacheLimit`.
+const CHECKOUT_DELTA_BASE_CACHE_LIMIT: usize = 16 << 20;
+
 fn initial_checkout(
     ctx: &Context,
     setup: Setup,
@@ -1636,6 +1640,15 @@ fn initial_checkout(
     };
     let plan = ferabido_unpack::plan(repo.odb(), &old, &Merge::OneWay(tree), Some(&wt), &mut opts)
         .map_err(unpack_failed)?;
+    if repo.config.get("core.deltaBaseCacheLimit").is_none() {
+        // Each file of the checkout is read once: a delta base is
+        // seldom met again, by a copy or another version of the file
+        // nearby in index order, and a small cache finds those as well.
+        // The blobs are read while the writer thread is busy with the
+        // files, so a base read twice costs no time (winget-pkgs, 845,000
+        // files, and nixpkgs: as fast as with git's 96 MB, 70 MB less).
+        repo.set_delta_base_cache_limit(CHECKOUT_DELTA_BASE_CACHE_LIMIT);
+    }
     let conv = crate::convert::Converter::checkout(&repo, plan.index())?;
     let applied = plan.detect_collisions().apply_with_progress(
         repo.odb(),

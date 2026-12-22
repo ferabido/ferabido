@@ -566,6 +566,15 @@ impl Repo {
         &self.odb
     }
 
+    /// Delta base caches of `limit` bytes for the packs of every object
+    /// directory from now on, as `core.deltaBaseCacheLimit` gives them
+    /// when the repository is opened.
+    pub fn set_delta_base_cache_limit(&self, limit: usize) {
+        for d in &self.dirs {
+            d.packs.set_cache_limit(limit);
+        }
+    }
+
     /// The type of an object, `None` if it is missing.
     pub fn object_kind(&self, id: &ObjectId) -> Option<ObjectKind> {
         self.odb.header(id).ok().flatten().map(|h| h.kind)
