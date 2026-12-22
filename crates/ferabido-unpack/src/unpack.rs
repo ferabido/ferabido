@@ -522,49 +522,73 @@ impl Plan {
             .detect_existing(collisions);
         // Without parallel checkout the files are written in order on
         // another thread while the next blobs are read and converted.
+        // A collision is noticed by the writer: the file it creates was
+        // there already.
         let writer_jobs = update.len() >= WRITER_MIN_JOBS
             && !parallel.enabled()
-            && !collisions
             && std::thread::available_parallelism().map_or(1, |n| n.get()) > 1;
         // Errors of the loop by job number, merged with the writer's below.
         let mut loop_errors: Vec<(usize, String)> = Vec::new();
-        // The stat data of the files the writer wrote, by index position,
-        // and its errors by job. Allocated here: memory first allocated
-        // on another thread costs that thread pages of its own.
-        let written: Mutex<WriterOutput> = Mutex::new((
-            Vec::with_capacity(if writer_jobs { update.len() } else { 0 }),
-            Vec::new(),
-        ));
+        // What the writer did comes back to this thread, which takes it
+        // in as it goes (into the index entries): nothing piles up.
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<Written>();
+        let take_written = |index: &mut Index,
+                            collided: &mut Vec<usize>,
+                            loop_errors: &mut Vec<(usize, String)>,
+                            w: Written| match w {
+            Written::Stat(pos, stat, found) => {
+                if found {
+                    collided.push(pos);
+                }
+                if let Some(e) = index.entry_mut(pos) {
+                    if let Some(stat) = stat {
+                        e.stat = stat;
+                        wt.checker.note_clean(e);
+                        wt.checker.note_uptodate(e);
+                    }
+                }
+            }
+            Written::Error(job, e) => loop_errors.push((job, e)),
+        };
         let writer = Writer::default();
         std::thread::scope(|scope| {
             let tx = writer_jobs.then(|| {
                 let (tx, rx) = std::sync::mpsc::sync_channel::<WriteJob<'_>>(WRITER_QUEUE);
-                let (written, writer) = (&written, &writer);
+                let writer = &writer;
                 let root = wt.root;
                 scope.spawn(move || {
                     for job in rx {
-                        let result =
-                            checkout::write_entry(root, job.path, &job.entry, &job.data, symlinks);
+                        let result = checkout::write_entry_found(
+                            root, job.path, &job.entry, &job.data, symlinks,
+                        );
                         drop(job.data);
-                        let mut w = written.lock().unwrap_or_else(|p| p.into_inner());
-                        match result {
-                            Ok(Some(meta)) => w.0.push((job.pos, stat_at(root, job.path, &meta))),
-                            Ok(None) => {}
-                            Err(e) => w.1.push((job.job, e.to_string())),
-                        }
-                        drop(w);
+                        let w = match result {
+                            Ok((meta, found)) => Written::Stat(
+                                job.pos,
+                                meta.map(|meta| stat_at(root, job.path, &meta)),
+                                found && job.note_found,
+                            ),
+                            Err(e) => Written::Error(job.job, e.to_string()),
+                        };
+                        let _ = done_tx.send(w);
                         writer.done();
                     }
+                    drop(done_tx);
                 });
                 tx
             });
             for (job, path) in update.iter().enumerate() {
                 tick(&mut meter);
+                while let Ok(w) = done_rx.try_recv() {
+                    take_written(&mut index, &mut collided, &mut loop_errors, w);
+                }
                 let Ok(pos) = index.position(path, Stage::MERGED) else {
                     continue;
                 };
                 let entry = index.entries()[pos].clone();
-                let present = if collisions && !entry.mode.is_gitlink() {
+                // Only a symbolic link needs to know what is there before
+                // it is written; for the other entries the write tells.
+                let present = if collisions && entry.mode.is_symlink() {
                     fs::symlink_metadata(join(wt.root, path)).ok()
                 } else {
                     None
@@ -586,6 +610,7 @@ impl Plan {
                 if let Some(mut reader) = checkout::big_blob_stream(odb, filter, &entry) {
                     // A streamed file goes after the ones queued before it.
                     writer.wait_idle();
+                    let existed = collisions && fs::symlink_metadata(join(wt.root, path)).is_ok();
                     let res = checkout::write_file_from(wt.root, path, &entry, &mut reader);
                     if existed {
                         collided.push(pos);
@@ -615,6 +640,8 @@ impl Plan {
                 if existed {
                     collided.push(pos);
                 }
+                // Noticed by the write (and pushed there) unless found above.
+                let note_found = collisions && !existed && !entry.mode.is_gitlink();
                 let data = if entry.mode.is_gitlink() {
                     Vec::new()
                 } else {
@@ -646,34 +673,33 @@ impl Plan {
                         path,
                         entry,
                         data,
+                        note_found,
                     });
                     if sent.is_err() {
                         writer.done();
                     }
                     continue;
                 }
-                match checkout::write_entry(wt.root, path, &entry, &data, symlinks) {
-                    Ok(Some(meta)) => {
-                        if let Some(e) = index.entry_mut(pos) {
+                match checkout::write_entry_found(wt.root, path, &entry, &data, symlinks) {
+                    Ok((meta, found)) => {
+                        if found && note_found {
+                            collided.push(pos);
+                        }
+                        if let Some(meta) = meta
+                            && let Some(e) = index.entry_mut(pos)
+                        {
                             e.stat = stat_at(wt.root, path, &meta);
                             wt.checker.note_clean(e);
                             wt.checker.note_uptodate(e);
                         }
                     }
-                    Ok(None) => {}
                     Err(e) => loop_errors.push((job, e.to_string())),
                 }
             }
         });
-        let (written, written_errors) = written.into_inner().unwrap_or_else(|p| p.into_inner());
-        for (pos, stat) in written {
-            if let Some(e) = index.entry_mut(pos) {
-                e.stat = stat;
-                wt.checker.note_clean(e);
-                wt.checker.note_uptodate(e);
-            }
+        for w in done_rx.try_iter() {
+            take_written(&mut index, &mut collided, &mut loop_errors, w);
         }
-        loop_errors.extend(written_errors);
         loop_errors.sort_by_key(|(job, _)| *job);
         errors.extend(loop_errors.into_iter().map(|(_, e)| e));
         for o in parallel.run() {
@@ -2092,6 +2118,90 @@ fn leading_file(root: &Path, path: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    mod collisions {
+        use std::collections::HashMap;
+
+        use ferabido_hash::HashKind;
+        use ferabido_object::{ObjectKind, RawObject};
+
+        use super::*;
+        use crate::checkout::Identity;
+
+        struct Mem(HashMap<ObjectId, RawObject>);
+
+        impl Objects for Mem {
+            fn hash_kind(&self) -> HashKind {
+                HashKind::Sha1
+            }
+            fn read_raw(&self, id: &ObjectId) -> Result<Option<RawObject>, String> {
+                Ok(self.0.get(id).cloned())
+            }
+            fn has(&self, id: &ObjectId) -> bool {
+                self.0.contains_key(id)
+            }
+        }
+
+        fn put(odb: &mut Mem, kind: ObjectKind, data: Vec<u8>) -> ObjectId {
+            let id = ferabido_hash::hash_object(HashKind::Sha1, kind.as_str(), &data).unwrap();
+            odb.0.insert(id, RawObject { kind, data });
+            id
+        }
+
+        /// A clone's checkout of `n` files into a work tree where one of
+        /// them, `f005`, is there already: it is reported as collided,
+        /// whether the files are written on the writer thread (many) or
+        /// by the loop itself (few), and gets the content of its entry.
+        fn checkout_with_one_file_there(n: usize) {
+            let dir = tempfile::tempdir().unwrap();
+            let mut odb = Mem(HashMap::new());
+            let mut tree = Vec::new();
+            for i in 0..n {
+                let blob = put(&mut odb, ObjectKind::Blob, format!("{i}\n").into_bytes());
+                tree.extend_from_slice(format!("100644 f{i:03}\0").as_bytes());
+                tree.extend_from_slice(blob.as_bytes());
+            }
+            let tree = put(&mut odb, ObjectKind::Tree, tree);
+            fs::write(dir.path().join("f005"), b"in the way\n").unwrap();
+            let checker = Checker::new(
+                dir.path(),
+                HashKind::Sha1,
+                ferabido_worktree::stat::StatOptions::default(),
+                None,
+            )
+            .without_marks();
+            let sink = ferabido_progress::callback::Sink::discard();
+            let wt = Worktree {
+                root: dir.path(),
+                checker: &checker,
+                sink: &sink,
+            };
+            let mut opts = Options {
+                reset: true,
+                update: true,
+                initial_checkout: true,
+                ..Options::default()
+            };
+            let index = Index::new(HashKind::Sha1);
+            let plan = plan(&odb, &index, &Merge::OneWay(tree), Some(&wt), &mut opts).unwrap();
+            let applied = plan.detect_collisions().apply(&odb, &wt, &Identity);
+            assert!(applied.errors.is_empty(), "{:?}", applied.errors);
+            assert_eq!(applied.collided, [b"f005".to_vec()]);
+            assert_eq!(fs::read(dir.path().join("f005")).unwrap(), b"5\n");
+            assert_eq!(applied.index.len(), n);
+            assert!(applied.index.entries().iter().all(|e| e.stat.size > 0));
+        }
+
+        #[test]
+        fn found_by_the_writer_thread() {
+            checkout_with_one_file_there(WRITER_MIN_JOBS + 10);
+        }
+
+        #[test]
+        fn found_by_the_loop() {
+            checkout_with_one_file_there(8);
+        }
+    }
+
     #[test]
     fn porcelain_grouping() {
         let r = Rejection {
@@ -2152,9 +2262,15 @@ const WRITER_MIN_JOBS: usize = 64;
 /// Files read and converted ahead of the writer, at most.
 const WRITER_QUEUE: usize = 32;
 
-/// The stat data of the files the writer thread wrote, by index position,
-/// and its errors, by job.
-type WriterOutput = (Vec<(usize, Stat)>, Vec<(usize, String)>);
+/// What the writer thread did with a [`WriteJob`].
+enum Written {
+    /// The entry at index position `.0` was written: its new stat data
+    /// (`None` for a gitlink) and whether a file was there already
+    /// ([`WriteJob::note_found`]).
+    Stat(usize, Option<Stat>, bool),
+    /// The error of job `.0`.
+    Error(usize, String),
+}
 
 /// A file for the writer thread.
 struct WriteJob<'p> {
@@ -2163,6 +2279,8 @@ struct WriteJob<'p> {
     path: &'p [u8],
     entry: Entry,
     data: Vec<u8>,
+    /// Report whether the file was there already (a collision).
+    note_found: bool,
 }
 
 /// Counts the files handed to the writer thread and not yet written.

@@ -381,6 +381,23 @@ pub fn write_entry(
     data: &[u8],
     symlinks: bool,
 ) -> Result<Option<Metadata>, CheckoutError> {
+    write_entry_found(root, rel, entry, data, symlinks).map(|(meta, _)| meta)
+}
+
+/// [`write_entry`]; also whether something (a file, link or directory)
+/// was at `rel` before and had to make way, which tells an initial
+/// checkout into an empty work tree that another entry wrote the same
+/// file (a collision) without a look at the path first.
+///
+/// # Errors
+/// When a directory, file or link cannot be created.
+pub fn write_entry_found(
+    root: &Path,
+    rel: &[u8],
+    entry: &Entry,
+    data: &[u8],
+    symlinks: bool,
+) -> Result<(Option<Metadata>, bool), CheckoutError> {
     create_leading_dirs(root, rel, true)?;
     let full = join(root, rel);
     let create_err = |e: &io::Error| CheckoutError::CreateFile {
@@ -391,18 +408,23 @@ pub fn write_entry(
     ferabido_fs::longpath::check(ferabido_fs::longpath::Call::Open, &full)
         .map_err(|e| create_err(&e))?;
     if entry.mode.is_gitlink() {
-        match fs::symlink_metadata(&full) {
-            Ok(m) if m.is_dir() => {}
+        let found = match fs::symlink_metadata(&full) {
+            Ok(m) if m.is_dir() => true,
             Ok(_) => {
                 ferabido_fs::remove_file(&full).map_err(|e| create_err(&e))?;
                 fs::create_dir(&full).map_err(|e| create_err(&e))?;
+                true
             }
-            Err(_) => fs::create_dir(&full).map_err(|e| create_err(&e))?,
-        }
-        return Ok(None);
+            Err(_) => {
+                fs::create_dir(&full).map_err(|e| create_err(&e))?;
+                false
+            }
+        };
+        return Ok((None, found));
     }
+    let found;
     if entry.mode.is_symlink() && symlinks {
-        remove_any(&full, rel).map_err(|e| unlink_old_err(rel, &e))?;
+        found = remove_found(&full, rel).map_err(|e| unlink_old_err(rel, &e))?;
         let target = path_from_bytes(data);
         let res = make_symlink(&target, &full);
         res.map_err(|e| CheckoutError::CreateSymlink {
@@ -430,9 +452,12 @@ pub fn write_entry(
             opts.open(&full).ok()
         };
         let mut f = match created {
-            Some(f) => f,
+            Some(f) => {
+                found = false;
+                f
+            }
             None => {
-                let found = remove_found(&full, rel).map_err(|e| unlink_old_err(rel, &e))?;
+                found = remove_found(&full, rel).map_err(|e| unlink_old_err(rel, &e))?;
                 KNOWN_DIR.with_borrow_mut(|k| k.replacing = found);
                 open_new(root, rel, &full, &opts).map_err(|e| create_err(&e))?
             }
@@ -443,12 +468,12 @@ pub fn write_entry(
         drop(f);
         ferabido_fs::hide_if_dot_file(&full, rel);
         #[cfg(unix)]
-        return meta.map(Some).map_err(|e| create_err(&e));
+        return meta.map(|m| (Some(m), found)).map_err(|e| create_err(&e));
         #[cfg(not(unix))]
         let _ = meta;
     }
     fs::symlink_metadata(&full)
-        .map(Some)
+        .map(|m| (Some(m), found))
         .map_err(|e| create_err(&e))
 }
 
