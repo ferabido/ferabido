@@ -1069,6 +1069,11 @@ fn signoff_line(committer: &Signature) -> Vec<u8> {
 }
 
 pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
+    // As `status` and `add`: a large index does not switch huge pages
+    // back on. On nixpkgs (57,000 files) they made 75 of the 80 MB of
+    // heap of a commit huge pages and its peak 20 MB higher, without
+    // saving time.
+    crate::keep_small_pages();
     let mut args = parse_args(argv)?;
     let mut repo = Repo::open(ctx, Mode::Required)?;
     let advisor = ctx.advisor(&repo.config)?;
