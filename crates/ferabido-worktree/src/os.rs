@@ -97,16 +97,27 @@ impl Root<'_> {
         #[cfg(unix)]
         if let Some(dir) = &self.dir {
             use std::os::fd::AsRawFd;
-            let Ok(name) = std::ffi::CString::new(rel) else {
+            if rel.contains(&0) {
                 return Ok(None);
+            }
+            // The name with its NUL on the stack: a status calls this once
+            // per index entry, on several threads.
+            let mut short = [0u8; 256];
+            let long;
+            let name: &[u8] = if rel.len() < short.len() {
+                short[..rel.len()].copy_from_slice(rel);
+                &short[..=rel.len()]
+            } else {
+                long = [rel, b"\0"].concat();
+                &long
             };
             let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-            // SAFETY: `name` is a NUL-terminated string and `st` points to
+            // SAFETY: `name` ends in its only NUL and `st` points to
             // writable memory for one `stat`, which fstatat fills on success.
             let rc = unsafe {
                 libc::fstatat(
                     dir.as_raw_fd(),
-                    name.as_ptr(),
+                    name.as_ptr().cast(),
                     st.as_mut_ptr(),
                     libc::AT_SYMLINK_NOFOLLOW,
                 )

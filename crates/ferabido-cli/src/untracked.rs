@@ -195,9 +195,17 @@ fn read_sorted(dir: &Path) -> std::io::Result<Listing> {
     let mut out = Listing::default();
     ferabido_fs::longpath::check(ferabido_fs::longpath::Call::ReadDir, dir)?;
     ferabido_fs::path::check_win32_name(dir)?;
+    let precompose = crate::index_config::precompose();
     for e in std::fs::read_dir(dir)?.flatten() {
-        let name = crate::index_config::precompose().file_name(&e.file_name());
-        let name = name.as_slice();
+        // No copies of the name beyond the one `file_name` makes.
+        let os = e.file_name();
+        let raw = ferabido_fs::path::bytes_of_os(&os);
+        let name = if precompose.enabled() {
+            ferabido_worktree::precompose::to_nfc(&raw)
+        } else {
+            std::borrow::Cow::Borrowed(&*raw)
+        };
+        let name = &*name;
         if name == b".git" {
             continue;
         }
