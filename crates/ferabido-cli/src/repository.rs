@@ -51,6 +51,9 @@ struct CachedIndex {
     index: Index,
     mtime: Option<Time>,
     flags: [bool; 3],
+    /// Kept for one read only, which takes the index instead of copying
+    /// it ([`Repo::peek_index_sparse`]).
+    once: bool,
 }
 
 thread_local! {
@@ -150,6 +153,7 @@ pub(crate) fn remember_written_index(repo: &Repo, index: &Index) {
             index: index.clone(),
             mtime,
             flags: [false; 3],
+            once: false,
         });
     });
 }
@@ -456,9 +460,53 @@ impl Repo {
         }
     }
 
+    /// [`Repo::read_index_sparse`] for a look at the index with `f`: a
+    /// large index is then kept for the next [`Repo::read_index_sparse`]
+    /// of the unchanged file, which takes it instead of reading the file
+    /// again (`merge` looks for conflicts before it reads the index to
+    /// update it; reading an index of 845,000 entries took 0.1 s and
+    /// 40 MB more at the peak).
+    pub fn peek_index_sparse<R>(&self, f: impl FnOnce(&Index) -> R) -> Result<R, Die> {
+        let path = self.index_path();
+        let key = index_file_key(&path).filter(|_| !crate::fsmonitor::enabled(self));
+        let (index, mtime, flags) = self.read_index_flags(true)?;
+        let r = f(&index);
+        if index.entries().len() >= KEEP_ALWAYS_BELOW
+            && !KEEP_LARGE.with(std::cell::Cell::get)
+            && let Some(key) = key
+            && let Some(trailer) = index_trailer(&path, self.hash.byte_len())
+        {
+            INDEX_CACHE.with(|c| {
+                *c.borrow_mut() = Some(CachedIndex {
+                    key,
+                    trailer,
+                    path,
+                    index,
+                    mtime,
+                    flags,
+                    once: true,
+                });
+            });
+        }
+        Ok(r)
+    }
+
     fn read_index_with(&self, keep_sparse: bool) -> Result<(Index, Option<Time>), Die> {
+        self.read_index_flags(keep_sparse).map(|(i, m, _)| (i, m))
+    }
+
+    /// [`Repo::read_index_with`] with the flags of the read (see
+    /// [`Repo::read_index_uncached`]).
+    fn read_index_flags(&self, keep_sparse: bool) -> Result<(Index, Option<Time>, [bool; 3]), Die> {
         if !keep_sparse {
-            return self.read_index_uncached(false).map(|(i, m, _)| (i, m));
+            // An index kept for one sparse read goes before this read.
+            INDEX_CACHE.with(|c| {
+                let mut c = c.borrow_mut();
+                if c.as_ref().is_some_and(|e| e.once) {
+                    *c = None;
+                }
+            });
+            return self.read_index_uncached(false);
         }
         // A sequence of picks reads the unchanged sparse index three times
         // per pick; the file's identity says when the earlier result holds.
@@ -473,22 +521,27 @@ impl Repo {
             .filter(|_| !crate::fsmonitor::enabled(self));
         if let Some(key) = key.as_ref().filter(|_| cached) {
             let hit = INDEX_CACHE.with(|c| {
-                c.borrow()
+                let mut c = c.borrow_mut();
+                let e = c
                     .as_ref()
                     .filter(|e| e.key == *key && e.path == path)
                     .filter(|e| {
                         index_trailer(&path, self.hash.byte_len()).as_deref() == Some(&e.trailer)
-                    })
-                    .map(|e| (e.index.clone(), e.mtime, e.flags))
+                    })?;
+                if e.once {
+                    c.take().map(|e| (e.index, e.mtime, e.flags))
+                } else {
+                    Some((e.index.clone(), e.mtime, e.flags))
+                }
             });
             if let Some((index, mtime, flags)) = hit {
                 self.replay_flags(flags);
-                return Ok((index, mtime));
+                return Ok((index, mtime, flags));
             }
         }
         let (index, mtime, flags) = self.read_index_uncached(true)?;
         if !keep && (index.entries().len() >= KEEP_ALWAYS_BELOW || !read_before) {
-            return Ok((index, mtime));
+            return Ok((index, mtime, flags));
         }
         if keep && !crate::fsmonitor::enabled(self) {
             remember_last_index(&index);
@@ -504,10 +557,11 @@ impl Repo {
                     index: index.clone(),
                     mtime,
                     flags,
+                    once: false,
                 });
             });
         }
-        Ok((index, mtime))
+        Ok((index, mtime, flags))
     }
 
     fn replay_flags(&self, [untracked, converted, split]: [bool; 3]) {

@@ -422,16 +422,15 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
         v => v == 1,
     };
 
-    // A merge or cherry-pick in progress, or conflicts in the index.
-    let (index, _) = repo.read_index_sparse()?;
-    if index.has_conflicts() {
+    // A merge or cherry-pick in progress, or conflicts in the index. The
+    // index read stays for the merge's own read of it.
+    if repo.peek_index_sparse(Index::has_conflicts)? {
         eprintln!("error: {}", msg::UNMERGED);
         ctx.advisor(&repo.config)?
             .advise_without_footer(Advice::ResolveConflict, crate::messages::commit::UNMERGED_HINT)
             .map_err(Die::Fatal)?;
         return Err(fatal(crate::messages::commit::UNRESOLVED));
     }
-    drop(index);
     if git_dir.join("MERGE_HEAD").exists() {
         return Err(fatal(msg::NOT_CONCLUDED));
     }

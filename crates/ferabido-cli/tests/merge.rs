@@ -701,3 +701,57 @@ impl FixtureExt for Fixture {
         self
     }
 }
+
+/// An index of more than 20,000 entries, which `merge` keeps from its
+/// look for conflicts for the read of the fast-forward (only indexes this
+/// large are kept): `side` changes, deletes and adds a file on top of
+/// `main`.
+fn large_fixture() -> Fixture {
+    let mut fx = Fixture::new()
+        .ferabido(env!("CARGO_BIN_EXE_ferabido"))
+        .git(["init", "-q", "-b", "main"])
+        // No automatic gc: it would pack the 20,000 loose objects in the
+        // background while the fixture is copied.
+        .git(["config", "gc.auto", "0"])
+        .git(["config", "maintenance.auto", "false"]);
+    for d in 0..100 {
+        for f in 0..201 {
+            fx = fx.write(format!("d{d:03}/f{f:03}"), format!("{d} {f}\n"));
+        }
+    }
+    fx.git(["add", "."])
+        .git(["commit", "-q", "-m", "init"])
+        .git(["checkout", "-q", "-b", "side"])
+        .tick()
+        .write("d000/f000", "changed\n")
+        .remove("d001/f001")
+        .write("d099/new", "new\n")
+        .git(["add", "-A"])
+        .git(["commit", "-q", "-m", "side1"])
+        .git(["checkout", "-q", "main"])
+        .tick()
+}
+
+#[test]
+fn fast_forward_of_a_large_index() {
+    let preps: [&dyn Fn(Fixture) -> Fixture; 3] = [
+        &|fx| fx,
+        // A local change the merge leaves alone.
+        &|fx| fx.write("d050/f005", "local\n"),
+        // A local change of a file the merge changes: refused.
+        &|fx| fx.write("d000/f000", "local\n"),
+    ];
+    let mut failed = Vec::new();
+    for prep in preps {
+        let fx = prep(large_fixture());
+        if fx.is_skipped() {
+            return;
+        }
+        let mut fx = fx;
+        let args = ["merge", "--ff-only", "side"];
+        if let Err(m) = fx.compare(args).checks(Check::ALL).try_run() {
+            failed.push(m.to_string());
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+}
