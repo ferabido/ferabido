@@ -573,6 +573,11 @@ impl Index {
         self.tree.as_mut()
     }
 
+    /// Removes the cache tree and returns it.
+    pub fn take_cache_tree(&mut self) -> Option<CacheTree> {
+        self.tree.take()
+    }
+
     /// Replaces (or with `None` removes) the cache tree.
     pub fn set_cache_tree(&mut self, tree: Option<CacheTree>) {
         self.tree = tree;

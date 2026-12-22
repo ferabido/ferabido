@@ -15,7 +15,9 @@ pub mod message;
 pub mod messages;
 mod tree;
 
-pub use tree::{WriteTreeError, WriteTreeOptions, write_tree, write_tree_cached};
+pub use tree::{
+    WriteTreeError, WriteTreeOptions, write_tree, write_tree_cached, write_tree_cached_from,
+};
 
 use ferabido_hash::ObjectId;
 use ferabido_object::{Commit, ObjectKind, Signature};

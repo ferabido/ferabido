@@ -1544,9 +1544,12 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> CmdResult {
     // git writes the trees of the index it keeps and records them in its
     // cache tree (rev-list --indexed-objects and later write-trees use it).
     if !index.has_conflicts() {
-        let cached = ferabido_commit::write_tree_cached(repo.odb(), &index, &Default::default())
-            .ok()
-            .and_then(|(_, c)| c);
+        // The valid parts of the old cache tree move into the new one.
+        let old = index.take_cache_tree();
+        let cached =
+            ferabido_commit::write_tree_cached_from(repo.odb(), &index, old, &Default::default())
+                .ok()
+                .and_then(|(_, c)| c);
         index.set_cache_tree(cached);
     }
     if commit_index.is_none()
