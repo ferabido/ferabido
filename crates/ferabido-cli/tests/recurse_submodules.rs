@@ -541,3 +541,56 @@ fn fetch_gitlink_without_gitmodules_entry() {
     compare_down(fx(), &["fetch"]);
     compare_down(fx(), &["fetch", "--recurse-submodules"]);
 }
+
+/// `super` with new commits of `sub` recorded in `next` (on `two`).
+fn next_fixture() -> Fixture {
+    fetch_fixture()
+        .git(["-C", "super/sub", "fetch", "-q"])
+        .git(["-C", "super/sub", "checkout", "-q", "origin/main"])
+        .git(["-C", "super", "commit", "-q", "-am", "next"])
+}
+
+/// A gitlink without an entry in `.gitmodules` (only a fake one there),
+/// without `submodule.sub.url`: on demand by configuration it is fetched
+/// from the index, by default as found in history.
+#[test]
+fn fetch_on_demand_without_gitmodules_entry() {
+    let fx = || {
+        next_fixture()
+            .write(
+                "down/.gitmodules",
+                "[submodule \"fake\"]\n\tpath = fake\n\turl = fakeurl\n",
+            )
+            .git(["-C", "down", "add", ".gitmodules"])
+            .git(["-C", "down", "config", "--unset", "submodule.sub.url"])
+    };
+    compare_down(fx(), &["-c", "fetch.recurseSubmodules=on-demand", "fetch"]);
+    compare_down(fx(), &["fetch"]);
+}
+
+/// New submodule commits recorded where the default refspec does not
+/// look, only in FETCH_HEAD, only in an intermediate commit, after a
+/// rename, and with the submodule's remote under another name.
+#[test]
+fn fetch_on_demand_variants() {
+    let other = || {
+        next_fixture()
+            .git(["-C", "super", "update-ref", "refs/other/next", "HEAD"])
+            .git(["-C", "super", "reset", "-q", "--hard", "HEAD~1"])
+    };
+    compare_down(
+        other(),
+        &["fetch", "origin", "refs/other/next:refs/other/next"],
+    );
+    compare_down(other(), &["fetch", "origin", "refs/other/next"]);
+    let back = next_fixture()
+        .git(["-C", "super/sub", "checkout", "-q", "HEAD~1"])
+        .git(["-C", "super", "commit", "-q", "-am", "back"]);
+    compare_down(back, &["fetch"]);
+    let renamed = next_fixture()
+        .git(["-C", "super", "mv", "sub", "sub2"])
+        .git(["-C", "super", "commit", "-q", "-m", "renamed"]);
+    compare_down(renamed, &["fetch"]);
+    let remote = next_fixture().git(["-C", "down/sub", "remote", "rename", "origin", "up"]);
+    compare_down(remote, &["fetch"]);
+}

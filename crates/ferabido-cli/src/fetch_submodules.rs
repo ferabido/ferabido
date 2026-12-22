@@ -663,6 +663,9 @@ pub fn fetch(
         jobs
     };
 
+    // The mode is git's default, no setting asked for it.
+    let default_mode =
+        configured(config).is_none() && prepared.recurse.is_none() && opts.default.is_none();
     let mut tasks: Vec<Task> = Vec::new();
     let mut broken = false;
     let mut seen: HashSet<Vec<u8>> = HashSet::new();
@@ -701,16 +704,19 @@ pub fn fetch(
                         m
                     }
                 };
-                let mode = match opts.cli {
-                    Some(m) => m,
-                    None => configured_for(config, &name)?
-                        .or_else(|| sub.and_then(|s| s.fetch_recurse))
-                        .unwrap_or(fallback),
+                let own = match opts.cli {
+                    Some(m) => Some(m),
+                    None => {
+                        configured_for(config, &name)?.or_else(|| sub.and_then(|s| s.fetch_recurse))
+                    }
                 };
-                // Without an entry in `.gitmodules`, a submodule fetched
-                // on demand is only found in the fetched history (and
-                // shown "at commit").
-                if sub.is_none() && mode == FetchRecurse::OnDemand {
+                let mode = own.unwrap_or(fallback);
+                // Without an entry in `.gitmodules` and without any
+                // setting (on demand only by default), a submodule is
+                // only found in the fetched history (and shown "at
+                // commit"); `fetch.recurseSubmodules=on-demand` fetches
+                // it from here.
+                if sub.is_none() && own.is_none() && default_mode {
                     seen.remove(&name);
                     continue;
                 }
@@ -738,10 +744,17 @@ pub fn fetch(
         if !ferabido_submodule::is_active(config, name, &c.path) {
             continue;
         }
-        let git_dir = crate::submodules::module_dir(repo, name);
-        if !git_dir.join("HEAD").exists() {
+        // In `$GIT_DIR/modules`, else a repository in the work tree.
+        let git_dir = Some(crate::submodules::module_dir(repo, name))
+            .filter(|g| g.join("HEAD").exists())
+            .or_else(|| {
+                let wt = repo.setup.work_tree.as_ref()?;
+                let dir = crate::diff::collect::os_path(&repo.setup.cwd.join(wt), &c.path);
+                ferabido_submodule::gitdir::git_dir_of(&dir).filter(|g| g.join("HEAD").exists())
+            });
+        let Some(git_dir) = git_dir else {
             continue;
-        }
+        };
         let mode = match opts.cli {
             Some(m) => m,
             None => configured_for(config, name)?
