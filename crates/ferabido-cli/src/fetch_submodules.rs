@@ -307,10 +307,10 @@ fn configured_for(config: &ConfigSet, name: &[u8]) -> Result<Option<FetchRecurse
     let Some(e) = config.get(&key) else {
         return Ok(None);
     };
-    let shown = format!(
-        "submodule.{}.fetchRecurseSubmodules",
-        String::from_utf8_lossy(name)
-    );
+    // The key as the user wrote it, for messages.
+    let mut shown = String::from("submodule.");
+    shown.push_str(&String::from_utf8_lossy(name));
+    shown.push_str(".fetchRecurseSubmodules");
     let Some(v) = e.value.as_deref() else {
         crate::messages::print_error(&crate::messages::fetch::missing_value(&shown));
         return Err(crate::Die::Fatal(crate::revisions::unable_to_parse(
