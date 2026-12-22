@@ -37,6 +37,38 @@ of the workspace share one version.
   entry's stat data word-wise. On a GitHub runner (4 CPUs), `pull
   --ff-only` on winget-pkgs went from 1.52x git's time to 0.93x.
 
+### Performance
+
+- `clone` writes the work tree on its writer thread again: a file that
+  is already there (a case or Unicode collision) is noticed by the
+  exclusive create instead of an `lstat` before every file. The checkout
+  lists tree entries at half the size, uses a 16 MB delta base cache
+  unless `core.deltaBaseCacheLimit` is set, and runs without transparent
+  huge pages. A local clone of winget-pkgs went from 33.6 s to 27.4 s
+  (git: 32.7 s); nixpkgs from 3.2 s to 2.5 s (git: 3.3 s).
+- `fetch` with nothing to fetch no longer reads the whole index when no
+  submodule is configured (winget-pkgs: 196 ms to 25 ms, git: 160 ms).
+- `grep` in large work trees: threads hand over runs of files, write the
+  output on their own thread and need four system calls per file
+  (winget-pkgs: 3.0 s to about 1.6 s, git: 5.7 s).
+- `fsck --connectivity-only` keeps the reference lists in shared pieces
+  and a small per-thread delta cache: on homebrew-core 1.2 GB instead
+  of 10.6 GB and 46 s instead of 102 s (git: 143 s, 1.6 GB).
+- `repack -ad` compares trees with their previous version and builds
+  bitmaps on several threads, byte for byte as git (homebrew-core: about
+  75 s instead of 320 s, git: about 200 s).
+- `add -A` reads directories ahead and borrows the index instead of
+  copying it (winget-pkgs: 4.2 s to 1.8 s, git: 3.5 s).
+
+### Fixed (compatibility)
+
+- `fetch` decides about submodules from `fetchRecurseSubmodules` and
+  `submodule.recurse` the way git does, also for a gitlink without a
+  `.gitmodules` entry.
+- `add`, `commit -a` and `stash` ignore a `.gitattributes` that is only in
+  the index, as git does.
+- `add --renormalize` with a deleted tracked file fails as in git.
+
 ## [0.1.2] - 2026-12-20
 
 ### Added
