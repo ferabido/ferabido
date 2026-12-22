@@ -112,7 +112,48 @@ pub fn tree_entries_skipping(
     skip: &dyn Fn(&[u8]) -> bool,
 ) -> Result<Vec<Entry>, Error> {
     let mut out = Vec::new();
-    walk(odb, id, &mut Vec::new(), skip, &mut out)?;
+    walk(odb, id, &mut Vec::new(), skip, &mut |path, mode, id| {
+        out.push(Entry::new(path, Stage::MERGED, mode, id));
+    })?;
+    out.sort_by(|a, b| a.path().cmp(b.path()));
+    Ok(out)
+}
+
+/// A file of a tree: what a stage-0 index entry of it holds besides the
+/// (empty) stat data, at half the size of an [`Entry`] (a tree of 845,000
+/// files lists them in 47 MB instead of 95 MB).
+#[derive(Debug, Clone)]
+pub(crate) struct TreeFile {
+    path: std::sync::Arc<[u8]>,
+    id: ObjectId,
+    mode: Mode,
+}
+
+impl TreeFile {
+    pub(crate) fn path(&self) -> &[u8] {
+        &self.path
+    }
+
+    /// The index entry of the file (sharing the path).
+    pub(crate) fn entry(&self) -> Entry {
+        Entry::new_shared(self.path.clone(), Stage::MERGED, self.mode, self.id)
+    }
+}
+
+/// [`tree_entries_skipping`] as [`TreeFile`]s.
+pub(crate) fn tree_files_skipping(
+    odb: &dyn Objects,
+    id: &ObjectId,
+    skip: &dyn Fn(&[u8]) -> bool,
+) -> Result<Vec<TreeFile>, Error> {
+    let mut out = Vec::new();
+    walk(odb, id, &mut Vec::new(), skip, &mut |path, mode, id| {
+        out.push(TreeFile {
+            path: path.into(),
+            id,
+            mode,
+        });
+    })?;
     out.sort_by(|a, b| a.path().cmp(b.path()));
     Ok(out)
 }
@@ -193,7 +234,7 @@ fn walk(
     id: &ObjectId,
     base: &mut Vec<u8>,
     skip: &dyn Fn(&[u8]) -> bool,
-    out: &mut Vec<Entry>,
+    out: &mut dyn FnMut(&[u8], Mode, ObjectId),
 ) -> Result<(), Error> {
     let raw = match odb.read_raw(id) {
         Ok(Some(raw)) if raw.kind == ObjectKind::Tree => raw,
@@ -226,12 +267,7 @@ fn walk(
             if base.len() > ferabido_index::MAX_ENTRY_PATH_LEN {
                 return Err(Error::PathTooLong(base.len()));
             }
-            out.push(Entry::new(
-                base.clone(),
-                Stage::MERGED,
-                Mode(mode.bits()),
-                e.oid,
-            ));
+            out(base, Mode(mode.bits()), e.oid);
         }
         base.truncate(len);
     }

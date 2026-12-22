@@ -264,6 +264,22 @@ impl Entry {
         }
     }
 
+    /// [`Entry::new`] with a path shared with its other holders (no copy).
+    #[must_use]
+    pub fn new_shared(path: std::sync::Arc<[u8]>, stage: Stage, mode: Mode, id: ObjectId) -> Entry {
+        Entry {
+            stat: Stat::default(),
+            mode,
+            id,
+            flags: Flags::default(),
+            stage,
+            path,
+            base: 0,
+            fsm_valid: false,
+            read_stat: 0,
+        }
+    }
+
     /// Whether the file system monitor vouches for the entry
     /// (`CE_FSMONITOR_VALID`): marked valid, or given stat data from the
     /// work tree since it was read or created.

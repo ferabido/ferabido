@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cache_tree::repair_cache_tree;
 use crate::checkout::{self, Filter, join, lossy};
 use crate::messages as msg;
-use crate::objects::{Objects, read_blob, tree_entries, tree_entries_skipping};
+use crate::objects::{Objects, TreeFile, read_blob, tree_entries, tree_files_skipping};
 use crate::parallel::ParallelCheckout;
 use crate::path::{PathOptions, verify_checkout_path};
 use crate::submodule::{Move, Submodules};
@@ -834,10 +834,10 @@ pub fn plan(
                 .is_ok()
     };
     let (old, new) = match merge {
-        Merge::OneWay(t) => (None, tree_entries_skipping(odb, t, &skip)?),
+        Merge::OneWay(t) => (None, tree_files_skipping(odb, t, &skip)?),
         Merge::TwoWay { old, new } => (
-            Some(tree_entries_skipping(odb, old, &skip)?),
-            tree_entries_skipping(odb, new, &skip)?,
+            Some(tree_files_skipping(odb, old, &skip)?),
+            tree_files_skipping(odb, new, &skip)?,
         ),
         Merge::ThreeWay { .. } => unreachable!("handled above"),
     };
@@ -865,7 +865,7 @@ pub fn plan(
         .entries()
         .chunk_by(|a, b| a.path() == b.path())
         .collect();
-    let empty: Vec<Entry> = Vec::new();
+    let empty: Vec<TreeFile> = Vec::new();
     let old_list = old.as_ref().unwrap_or(&empty);
     let (mut gi, mut oi, mut ni) = (0, 0, 0);
     // A file refused where a tree has a directory.
@@ -873,15 +873,16 @@ pub fn plan(
     loop {
         let heads = [
             groups.get(gi).map(|g| g[0].path()),
-            old_list.get(oi).map(Entry::path),
-            new.get(ni).map(Entry::path),
+            old_list.get(oi).map(TreeFile::path),
+            new.get(ni).map(TreeFile::path),
         ];
         let Some(path) = heads.iter().flatten().min().map(|p| p.to_vec()) else {
             break;
         };
         let group = take(&groups, &mut gi, |g| g[0].path(), &path);
-        let h = take(old_list, &mut oi, Entry::path, &path);
-        let m = take(&new, &mut ni, Entry::path, &path);
+        let h = take(old_list, &mut oi, TreeFile::path, &path).map(TreeFile::entry);
+        let m = take(&new, &mut ni, TreeFile::path, &path).map(TreeFile::entry);
+        let (h, m) = (h.as_ref(), m.as_ref());
         if m.is_some() && is_sparse_dir(u.opts.sparse_dirs, &path) {
             // Like git, a sparse directory entry of the index where the
             // new tree has a file gives way to it without a word (its
@@ -923,6 +924,9 @@ pub fn plan(
             failed_dir = Some(path);
         }
     }
+    // The trees are listed in the index now: their memory goes before the
+    // index is built and its cache tree computed.
+    drop((groups, old, new));
     if !u.rejection.problems.is_empty() {
         return Err(Error::Rejected(u.rejection));
     }
@@ -1334,7 +1338,7 @@ fn is_sparse_dir(dirs: &[Vec<u8>], dir: &[u8]) -> bool {
 }
 
 /// Whether the sorted `list` has entries below the directory `dir`.
-fn has_dir(list: &[Entry], dir: &[u8]) -> bool {
+fn has_dir(list: &[TreeFile], dir: &[u8]) -> bool {
     let start = list.partition_point(|e| e.path() <= dir);
     list[start..]
         .iter()
