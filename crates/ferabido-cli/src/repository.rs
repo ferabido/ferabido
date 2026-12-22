@@ -62,12 +62,19 @@ thread_local! {
     /// Set by a sequence of picks: its reads of a large index are kept
     /// (see [`keep_large_indexes`]).
     static KEEP_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether this process has read the sparse-aware index before: only
+    /// a read after the first one is copied into [`INDEX_CACHE`].
+    static READ_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Entries from which a read index is copied for [`INDEX_CACHE`] and
-/// [`LAST_INDEX`] only when [`keep_large_indexes`] was called: copying an
-/// index of this size costs as much as reading it, and a command that
-/// reads it once never asks for the copies.
+/// Entries from which a read index is copied for [`INDEX_CACHE`] only
+/// when [`keep_large_indexes`] was called: copying an index of this size
+/// costs as much as reading it, and a command that reads it once never
+/// asks for the copies. A smaller one is copied from its second read in
+/// the process on (most commands read the index once: `status` on
+/// git.git spent about 0.5 ms and 250 page faults on two copies nobody
+/// used). [`LAST_INDEX`] keeps reads only in a sequence of picks, its
+/// only user.
 const KEEP_ALWAYS_BELOW: usize = 20_000;
 
 /// A sequence of picks reads the same index again and compares against the
@@ -456,8 +463,15 @@ impl Repo {
         // A sequence of picks reads the unchanged sparse index three times
         // per pick; the file's identity says when the earlier result holds.
         let path = self.index_path();
-        let key = index_file_key(&path).filter(|_| !crate::fsmonitor::enabled(self));
-        if let Some(key) = &key {
+        let keep = KEEP_LARGE.with(std::cell::Cell::get);
+        let read_before = READ_BEFORE.with(|r| r.replace(true));
+        // Nothing to look up or to keep on a first read: no identity.
+        let cached = INDEX_CACHE.with(|c| c.borrow().is_some());
+        let key = (cached || keep || read_before)
+            .then(|| index_file_key(&path))
+            .flatten()
+            .filter(|_| !crate::fsmonitor::enabled(self));
+        if let Some(key) = key.as_ref().filter(|_| cached) {
             let hit = INDEX_CACHE.with(|c| {
                 c.borrow()
                     .as_ref()
@@ -473,10 +487,10 @@ impl Repo {
             }
         }
         let (index, mtime, flags) = self.read_index_uncached(true)?;
-        if index.entries().len() >= KEEP_ALWAYS_BELOW && !KEEP_LARGE.with(std::cell::Cell::get) {
+        if !keep && (index.entries().len() >= KEEP_ALWAYS_BELOW || !read_before) {
             return Ok((index, mtime));
         }
-        if !crate::fsmonitor::enabled(self) {
+        if keep && !crate::fsmonitor::enabled(self) {
             remember_last_index(&index);
         }
         if let Some(key) = key
