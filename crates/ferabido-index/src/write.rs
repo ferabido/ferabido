@@ -121,6 +121,73 @@ pub(crate) fn write_to(
     index: &Index,
     opts: &WriteOptions,
     content: Content<'_>,
+    sink: Option<Sink<'_>>,
+) -> std::io::Result<Vec<u8>> {
+    std::thread::scope(|scope| write_in(scope, index, opts, content, sink))
+}
+
+/// The checksum of the parts of a file handed to the sink, computed on
+/// another thread while the next part is made: hashing the 127 MB index
+/// of winget-pkgs took 0.1 s of its write on the writing thread.
+struct Checksum<'scope> {
+    parts: std::sync::mpsc::SyncSender<Vec<u8>>,
+    /// Parts hashed, for reuse.
+    hashed: std::sync::mpsc::Receiver<Vec<u8>>,
+    thread: std::thread::ScopedJoinHandle<'scope, Hasher>,
+}
+
+impl<'scope> Checksum<'scope> {
+    fn start<'env>(scope: &'scope std::thread::Scope<'scope, 'env>, kind: HashKind) -> Self {
+        let (parts, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(2);
+        let (done, hashed) = std::sync::mpsc::channel();
+        let thread = scope.spawn(move || {
+            let mut hasher = Hasher::new_checksum(kind);
+            for part in rx {
+                hasher.update(&part);
+                // The writer may have gone (an error): the part is dropped.
+                let _ = done.send(part);
+            }
+            hasher
+        });
+        Checksum {
+            parts,
+            hashed,
+            thread,
+        }
+    }
+
+    /// Hashes `part` (on the other thread) and returns a buffer for the
+    /// next part: an empty one hashed before, or a new one.
+    fn hash(&self, part: Vec<u8>) -> Vec<u8> {
+        let capacity = part.capacity();
+        if let Err(e) = self.parts.send(part) {
+            // The thread is gone (it panicked); `finish` reports it.
+            drop(e);
+        }
+        match self.hashed.try_recv() {
+            Ok(mut buf) => {
+                buf.clear();
+                buf
+            }
+            Err(_) => Vec::with_capacity(capacity),
+        }
+    }
+
+    /// The hasher with every part hashed.
+    fn finish(self) -> Hasher {
+        drop(self.parts);
+        match self.thread.join() {
+            Ok(h) => h,
+            Err(p) => std::panic::resume_unwind(p),
+        }
+    }
+}
+
+fn write_in<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    index: &Index,
+    opts: &WriteOptions,
+    content: Content<'_>,
     mut sink: Option<Sink<'_>>,
 ) -> std::io::Result<Vec<u8>> {
     let kind = index.kind;
@@ -143,7 +210,7 @@ pub(crate) fn write_to(
     });
     // What went to the sink already, and its checksum so far.
     let mut flushed = 0usize;
-    let mut running: Option<Hasher> = None;
+    let mut running: Option<Checksum<'scope>> = None;
     out.extend_from_slice(SIGNATURE);
     out.extend_from_slice(&version.to_be_bytes());
     out.extend_from_slice(
@@ -227,12 +294,16 @@ pub(crate) fn write_to(
         }
         if out.len() >= FLUSH_AT {
             if let Some(sink) = sink.as_mut() {
-                running
-                    .get_or_insert_with(|| Hasher::new_checksum(kind))
-                    .update(&out);
                 sink(&out)?;
                 flushed += out.len();
-                out.clear();
+                if opts.skip_hash {
+                    out.clear();
+                } else {
+                    let part = std::mem::take(&mut out);
+                    out = running
+                        .get_or_insert_with(|| Checksum::start(scope, kind))
+                        .hash(part);
+                }
             }
         }
     }
@@ -295,10 +366,11 @@ pub(crate) fn write_to(
     }
 
     match (running, sink) {
-        (Some(mut hasher), Some(sink)) => {
+        (Some(checksum), Some(sink)) => {
             if opts.skip_hash {
                 out.resize(out.len() + kind.byte_len(), 0);
             } else {
+                let mut hasher = checksum.finish();
                 hasher.update(&out);
                 out.extend_from_slice(finish(hasher).as_bytes());
             }
