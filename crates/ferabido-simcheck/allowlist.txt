@@ -18,3 +18,4 @@
 
 code crates/ferabido-protocol/src/sideband.rs:354-361  # unit-test assertions at threshold, reviewed by lead 2026-11-12, coincidental (#205)
 string crates/ferabido-cli/src/scalar.rs  # "+refs/heads/*:refs/remotes/origin/*" is git's documented default fetch refspec (git-fetch, gitremote docs), a format constant; reviewed and accepted by the owner 2026-11-29 (#829)
+code crates/ferabido-cli/src/commands/merge.rs:425-450  # pre-merge checks (conflicts, MERGE_HEAD, CHERRY_PICK_HEAD) match builtin/var.c in control-flow shape only, after a one-line change shifted tokens; coincidental, reviewed and accepted by the owner 2026-12-22 (#1016)

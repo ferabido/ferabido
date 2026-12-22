@@ -513,8 +513,12 @@ pub struct Checker {
     marks: bool,
 }
 
-/// The key of the next [`Checker`] (see `Checker::key`).
-static NEXT_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// A new random key for a [`Checker`] (see `Checker::key`): two checkers
+/// share one with probability 2^-64, without state of this library.
+fn new_key() -> u64 {
+    use std::hash::BuildHasher;
+    std::collections::hash_map::RandomState::new().hash_one(0u8)
+}
 
 impl std::fmt::Debug for Checker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -549,7 +553,7 @@ impl Checker {
             filter: None,
             precompose: Precompose::default(),
             verified: RefCell::new(HashMap::new()),
-            key: NEXT_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            key: new_key(),
             marks: true,
         }
     }
