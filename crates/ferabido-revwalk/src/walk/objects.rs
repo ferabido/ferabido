@@ -559,7 +559,11 @@ pub type SkipHook = Box<dyn FnMut(&[u8])>;
 pub struct ObjectLister<S: TreeSource> {
     source: S,
     seen: SeenSet,
-    excluded: OidSet,
+    /// Excluded objects: everything below the trees of the excluded tips,
+    /// which in a connectivity check of a fetch is every tree and blob of
+    /// the repository's tip (845,000 blobs in winget-pkgs: as a general
+    /// set of ids 106 MB at the peak of its growth, as a [`SeenSet`] 63).
+    excluded: SeenSet,
     filter: Option<PathFilter>,
     objects: Option<FilterState<'static>>,
     /// Objects reached through a tree (or the root trees of commits): the
@@ -601,7 +605,7 @@ impl<S: TreeSource> ObjectLister<S> {
         ObjectLister {
             source,
             seen: SeenSet::default(),
-            excluded: OidSet::default(),
+            excluded: SeenSet::default(),
             filter: None,
             objects: None,
             not_given: OidSet::default(),
