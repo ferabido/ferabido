@@ -196,28 +196,96 @@ fn read_sorted(dir: &Path) -> std::io::Result<Listing> {
     ferabido_fs::longpath::check(ferabido_fs::longpath::Call::ReadDir, dir)?;
     ferabido_fs::path::check_win32_name(dir)?;
     let precompose = crate::index_config::precompose();
-    for e in std::fs::read_dir(dir)?.flatten() {
-        // No copies of the name beyond the one `file_name` makes.
-        let os = e.file_name();
-        let raw = ferabido_fs::path::bytes_of_os(&os);
+    let mut add = |name: &[u8], is_dir: bool| {
         let name = if precompose.enabled() {
-            ferabido_worktree::precompose::to_nfc(&raw)
+            ferabido_worktree::precompose::to_nfc(name)
         } else {
-            std::borrow::Cow::Borrowed(&*raw)
+            std::borrow::Cow::Borrowed(name)
         };
-        let name = &*name;
-        if name == b".git" {
-            continue;
+        if *name == *b".git" {
+            return;
         }
-        let Ok(ft) = e.file_type() else { continue };
         let start = out.names.len();
-        out.names.extend_from_slice(name);
-        out.items.push((start, out.names.len(), ft.is_dir()));
+        out.names.extend_from_slice(&name);
+        out.items.push((start, out.names.len(), is_dir));
+    };
+    #[cfg(target_os = "linux")]
+    each_entry(dir, &mut add)?;
+    #[cfg(not(target_os = "linux"))]
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        add(&ferabido_fs::path::bytes_of_os(&e.file_name()), ft.is_dir());
     }
     let names = &out.names;
     out.items
         .sort_unstable_by(|a, b| names[a.0..a.1].cmp(&names[b.0..b.1]));
     Ok(out)
+}
+
+/// Calls `f` with the name of each entry of `dir` (but `.` and `..`)
+/// and whether it is a directory (symbolic links are not followed),
+/// read with `getdents64` into a buffer on the stack: `std::fs::read_dir`
+/// allocates each name and, on every thread that reads a directory, a
+/// heap of the C library for its buffer (the walk reads directories on
+/// several threads). An entry whose type cannot be found is left out.
+#[cfg(target_os = "linux")]
+fn each_entry(dir: &Path, f: &mut dyn FnMut(&[u8], bool)) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK)
+        .open(dir)?;
+    let fd = file.as_raw_fd();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        // SAFETY: `buf` is writable for its length; the kernel fills it
+        // with whole `linux_dirent64` records.
+        let n = unsafe { libc::syscall(libc::SYS_getdents64, fd, buf.as_mut_ptr(), buf.len()) };
+        let Ok(n) = usize::try_from(n) else {
+            return Err(std::io::Error::last_os_error());
+        };
+        if n == 0 {
+            return Ok(());
+        }
+        let mut off = 0;
+        while off + 19 < n {
+            // A record: inode (8 bytes), offset (8), length (2), type
+            // (1), then the NUL-terminated name.
+            let len = usize::from(u16::from_ne_bytes([buf[off + 16], buf[off + 17]]));
+            if len == 0 || off + len > n {
+                return Ok(());
+            }
+            let kind = buf[off + 18];
+            let rest = &buf[off + 19..off + len];
+            let name = &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())];
+            off += len;
+            if name == b"." || name == b".." {
+                continue;
+            }
+            let is_dir = match kind {
+                libc::DT_UNKNOWN => {
+                    let Ok(c) = std::ffi::CString::new(name) else {
+                        continue;
+                    };
+                    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+                    // SAFETY: `c` is NUL-terminated and `st` is writable
+                    // for one `stat`, initialised when fstatat succeeds.
+                    if unsafe {
+                        libc::fstatat(fd, c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW)
+                    } != 0
+                    {
+                        continue;
+                    }
+                    // SAFETY: see above.
+                    let mode = unsafe { st.assume_init() }.st_mode;
+                    mode & libc::S_IFMT == libc::S_IFDIR
+                }
+                k => k == libc::DT_DIR,
+            };
+            f(name, is_dir);
+        }
+    }
 }
 
 /// The fewest directories worth a thread of their own in [`prefetch`].
