@@ -65,7 +65,7 @@ crates.io; the API is `0.x` and changes, so pin the version:
 
 ```toml
 [dependencies]
-ferabido-lib = "=0.1.3"
+ferabido-lib = "=0.1.4"
 ```
 
 To follow unreleased changes, depend on the repository, pinned to a commit:
