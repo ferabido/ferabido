@@ -12,5 +12,5 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-config = { path = "../ferabido-config" }
+ferabido-hash.workspace = true
+ferabido-config.workspace = true

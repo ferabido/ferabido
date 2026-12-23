@@ -7,55 +7,54 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 # No stability promise (ADR 0005, "Stability"); not published yet.
-publish = false
 
 [lints]
 workspace = true
 
 [dependencies]
 memchr = "2.8"
-ferabido-apply = { path = "../ferabido-apply" }
-ferabido-attr = { path = "../ferabido-attr" }
-ferabido-submodule = { path = "../ferabido-submodule" }
+ferabido-apply.workspace = true
+ferabido-attr.workspace = true
+ferabido-submodule.workspace = true
 bstr = { version = "1.13", default-features = false, features = ["std"] }
-ferabido-commitgraph = { path = "../ferabido-commitgraph" }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-convert = { path = "../ferabido-convert" }
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-date = { path = "../ferabido-date" }
-ferabido-diff = { path = "../ferabido-diff" }
-ferabido-commit = { path = "../ferabido-commit" }
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-ident = { path = "../ferabido-ident" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-merge = { path = "../ferabido-merge" }
-ferabido-messages = { path = "../ferabido-messages" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-pathspec = { path = "../ferabido-pathspec" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-refs = { path = "../ferabido-refs" }
-ferabido-rerere = { path = "../ferabido-rerere" }
-ferabido-remote = { path = "../ferabido-remote" }
-ferabido-server = { path = "../ferabido-server" }
-ferabido-repo = { path = "../ferabido-repo" }
-ferabido-worktree = { path = "../ferabido-worktree" }
-ferabido-mail = { path = "../ferabido-mail" }
-ferabido-mailinfo = { path = "../ferabido-mailinfo" }
-ferabido-notes = { path = "../ferabido-notes" }
-ferabido-trailer = { path = "../ferabido-trailer" }
-ferabido-revwalk = { path = "../ferabido-revwalk" }
-ferabido-unpack = { path = "../ferabido-unpack" }
-ferabido-fetch = { path = "../ferabido-fetch" }
-ferabido-bundle = { path = "../ferabido-bundle" }
-ferabido-http = { path = "../ferabido-http" }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-trace = { path = "../ferabido-trace" }
-ferabido-transport = { path = "../ferabido-transport" }
+ferabido-commitgraph.workspace = true
+ferabido-config.workspace = true
+ferabido-convert.workspace = true
+ferabido-bstr.workspace = true
+ferabido-date.workspace = true
+ferabido-diff.workspace = true
+ferabido-commit.workspace = true
+ferabido-fs.workspace = true
+ferabido-ident.workspace = true
+ferabido-hash.workspace = true
+ferabido-index.workspace = true
+ferabido-merge.workspace = true
+ferabido-messages.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-pack.workspace = true
+ferabido-pathspec.workspace = true
+ferabido-progress.workspace = true
+ferabido-refs.workspace = true
+ferabido-rerere.workspace = true
+ferabido-remote.workspace = true
+ferabido-server.workspace = true
+ferabido-repo.workspace = true
+ferabido-worktree.workspace = true
+ferabido-mail.workspace = true
+ferabido-mailinfo.workspace = true
+ferabido-notes.workspace = true
+ferabido-trailer.workspace = true
+ferabido-revwalk.workspace = true
+ferabido-unpack.workspace = true
+ferabido-fetch.workspace = true
+ferabido-bundle.workspace = true
+ferabido-http.workspace = true
+ferabido-protocol.workspace = true
+ferabido-trace.workspace = true
+ferabido-transport.workspace = true
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
 fancy-regex = { version = "0.20", default-features = false, features = ["std", "perf", "unicode", "variable-lookbehinds", "leftmost_longest"] }
 regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "hybrid", "unicode"] }
 unicode-width = { version = "0.2", default-features = false }
-ferabido-pcre2 = { path = "../ferabido-pcre2" }
+ferabido-pcre2.workspace = true

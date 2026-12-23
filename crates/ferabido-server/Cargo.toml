@@ -12,22 +12,22 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-fs.workspace = true
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
-ferabido-attr = { path = "../ferabido-attr" }
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-ingest = { path = "../ferabido-ingest" }
-ferabido-messages = { path = "../ferabido-messages" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-refs = { path = "../ferabido-refs" }
-ferabido-trace = { path = "../ferabido-trace" }
+ferabido-attr.workspace = true
+ferabido-bstr.workspace = true
+ferabido-config.workspace = true
+ferabido-hash.workspace = true
+ferabido-index.workspace = true
+ferabido-ingest.workspace = true
+ferabido-messages.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-pack.workspace = true
+ferabido-progress.workspace = true
+ferabido-protocol.workspace = true
+ferabido-refs.workspace = true
+ferabido-trace.workspace = true
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
 thiserror = "2"
 

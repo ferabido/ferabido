@@ -43,7 +43,7 @@ written from git's public documentation and from the observable behaviour of the
 ## Installing
 
 ```sh
-cargo install --locked ferabido      # once released; until then: cargo install --path crates/ferabido-cli
+cargo install --locked ferabido      # from a checkout: cargo install --path crates/ferabido-cli
 ```
 
 This installs the program `ferabido`. Ferabido also answers to the short

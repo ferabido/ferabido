@@ -13,10 +13,10 @@ workspace = true
 
 [dependencies]
 encoding_rs = "0.8.35"
-ferabido-attr = { path = "../ferabido-attr" }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-trace = { path = "../ferabido-trace" }
-ferabido-transport = { path = "../ferabido-transport" }
+ferabido-attr.workspace = true
+ferabido-protocol.workspace = true
+ferabido-trace.workspace = true
+ferabido-transport.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # SIGTERM for a filter process that failed.

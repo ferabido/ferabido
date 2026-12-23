@@ -60,9 +60,15 @@ porcelain modules.
 ## Adding the dependency
 
 The package is named `ferabido-lib` (owner decision 06.12.2026, #735); the
-crate is imported as `ferabido` (`use ferabido::Repository`). It is not on
-crates.io yet (`publish = false`). Depend on the repository instead, pinned to a commit because
-the API is `0.x` and changes:
+crate is imported as `ferabido` (`use ferabido::Repository`). It is on
+crates.io; the API is `0.x` and changes, so pin the version:
+
+```toml
+[dependencies]
+ferabido-lib = "=0.1.3"
+```
+
+To follow unreleased changes, depend on the repository, pinned to a commit:
 
 ```toml
 [dependencies]
@@ -76,7 +82,8 @@ or, with a local checkout next to your project:
 ferabido-lib = { path = "../ferabido/crates/ferabido-lib" }
 ```
 
-Inside the ferabido workspace, crates use `ferabido-lib = { path = "../ferabido-lib" }`.
+Inside the ferabido workspace, crates write `ferabido-lib.workspace = true`; the root
+`Cargo.toml` lists every crate of the workspace with its path and exact version.
 
 The package name is `ferabido-lib` in every case and the library name is
 `ferabido`, so code says `use ferabido::...`.

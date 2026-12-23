@@ -12,6 +12,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-bstr.workspace = true
+ferabido-fs.workspace = true
 thiserror = "2.0.18"

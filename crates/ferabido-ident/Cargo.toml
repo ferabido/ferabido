@@ -12,12 +12,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-fs.workspace = true
 bstr = { version = "1.13", default-features = false, features = ["std"] }
 jiff = "0.2.35"
-ferabido-config = { path = "../ferabido-config" }
-ferabido-date = { path = "../ferabido-date" }
-ferabido-messages = { path = "../ferabido-messages" }
+ferabido-config.workspace = true
+ferabido-date.workspace = true
+ferabido-messages.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Safe getuid(2) and uname(2) for the guessed identity.

@@ -12,11 +12,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-trace = { path = "../ferabido-trace" }
-ferabido-version = { path = "../ferabido-version" }
+ferabido-bstr.workspace = true
+ferabido-hash.workspace = true
+ferabido-progress.workspace = true
+ferabido-trace.workspace = true
+ferabido-version.workspace = true
 thiserror = "2"
 
 [dev-dependencies]

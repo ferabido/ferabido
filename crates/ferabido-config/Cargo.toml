@@ -14,8 +14,8 @@ workspace = true
 [dependencies]
 bstr = { version = "1.13", default-features = false, features = ["std"] }
 thiserror = "2"
-ferabido-bstr = { path = "../ferabido-bstr" }
+ferabido-bstr.workspace = true
 regex = { version = "1.13", default-features = false, features = ["std", "perf"] }
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-fs.workspace = true
 
 [dev-dependencies]

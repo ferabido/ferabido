@@ -12,10 +12,10 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-diff = { path = "../ferabido-diff" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-trace = { path = "../ferabido-trace" }
+ferabido-diff.workspace = true
+ferabido-hash.workspace = true
+ferabido-index.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-trace.workspace = true
 thiserror = "2.0.18"

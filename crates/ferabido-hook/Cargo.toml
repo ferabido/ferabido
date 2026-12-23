@@ -12,13 +12,13 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-bstr.workspace = true
+ferabido-fs.workspace = true
 bstr = { version = "1.13", default-features = false, features = ["std"] }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-ident = { path = "../ferabido-ident" }
-ferabido-messages = { path = "../ferabido-messages" }
-ferabido-trace = { path = "../ferabido-trace" }
+ferabido-config.workspace = true
+ferabido-ident.workspace = true
+ferabido-messages.workspace = true
+ferabido-trace.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

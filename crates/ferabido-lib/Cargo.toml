@@ -7,9 +7,6 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 rust-version.workspace = true
-# Not published yet: the library is published as `ferabido-lib` (owner
-# decisions 06.12.2026 and 20.12.2026); the program crate is `ferabido`.
-publish = false
 
 # Package `ferabido-lib` (the package `ferabido` is the program, as with
 # jj-lib/jj-cli); the library itself is named `ferabido`, so programs write
@@ -22,45 +19,45 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-fs.workspace = true
 bstr = { version = "1.13", default-features = false, features = ["std"] }
-ferabido-apply = { path = "../ferabido-apply" }
-ferabido-archive = { path = "../ferabido-archive" }
-ferabido-attr = { path = "../ferabido-attr" }
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-commit = { path = "../ferabido-commit" }
-ferabido-commitgraph = { path = "../ferabido-commitgraph" }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-convert = { path = "../ferabido-convert" }
-ferabido-date = { path = "../ferabido-date" }
-ferabido-diff = { path = "../ferabido-diff" }
-ferabido-fetch = { path = "../ferabido-fetch" }
-ferabido-ingest = { path = "../ferabido-ingest" }
-ferabido-server = { path = "../ferabido-server" }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-hook = { path = "../ferabido-hook" }
-ferabido-ident = { path = "../ferabido-ident" }
-ferabido-notes = { path = "../ferabido-notes" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-messages = { path = "../ferabido-messages" }
-ferabido-merge = { path = "../ferabido-merge" }
-ferabido-rerere = { path = "../ferabido-rerere" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-porcelain = { path = "../ferabido-porcelain" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-pathspec = { path = "../ferabido-pathspec" }
-ferabido-refs = { path = "../ferabido-refs" }
-ferabido-remote = { path = "../ferabido-remote" }
-ferabido-repo = { path = "../ferabido-repo" }
-ferabido-revwalk = { path = "../ferabido-revwalk" }
-ferabido-submodule = { path = "../ferabido-submodule" }
-ferabido-trailer = { path = "../ferabido-trailer" }
-ferabido-transport = { path = "../ferabido-transport" }
-ferabido-unpack = { path = "../ferabido-unpack" }
-ferabido-worktree = { path = "../ferabido-worktree" }
+ferabido-apply.workspace = true
+ferabido-archive.workspace = true
+ferabido-attr.workspace = true
+ferabido-bstr.workspace = true
+ferabido-commit.workspace = true
+ferabido-commitgraph.workspace = true
+ferabido-config.workspace = true
+ferabido-convert.workspace = true
+ferabido-date.workspace = true
+ferabido-diff.workspace = true
+ferabido-fetch.workspace = true
+ferabido-ingest.workspace = true
+ferabido-server.workspace = true
+ferabido-protocol.workspace = true
+ferabido-hash.workspace = true
+ferabido-hook.workspace = true
+ferabido-ident.workspace = true
+ferabido-notes.workspace = true
+ferabido-index.workspace = true
+ferabido-messages.workspace = true
+ferabido-merge.workspace = true
+ferabido-rerere.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-pack.workspace = true
+ferabido-porcelain.workspace = true
+ferabido-progress.workspace = true
+ferabido-pathspec.workspace = true
+ferabido-refs.workspace = true
+ferabido-remote.workspace = true
+ferabido-repo.workspace = true
+ferabido-revwalk.workspace = true
+ferabido-submodule.workspace = true
+ferabido-trailer.workspace = true
+ferabido-transport.workspace = true
+ferabido-unpack.workspace = true
+ferabido-worktree.workspace = true
 thiserror = "2"
 
 [dev-dependencies]

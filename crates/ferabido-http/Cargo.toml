@@ -12,12 +12,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-config = { path = "../ferabido-config" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-remote = { path = "../ferabido-remote" }
-ferabido-trace = { path = "../ferabido-trace" }
-ferabido-transport = { path = "../ferabido-transport" }
+ferabido-config.workspace = true
+ferabido-progress.workspace = true
+ferabido-protocol.workspace = true
+ferabido-remote.workspace = true
+ferabido-trace.workspace = true
+ferabido-transport.workspace = true
 thiserror = "2"
 bstr = "1"
 flate2 = "1"

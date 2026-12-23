@@ -12,15 +12,15 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-config = { path = "../ferabido-config" }
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-revwalk = { path = "../ferabido-revwalk" }
-ferabido-submodule = { path = "../ferabido-submodule" }
+ferabido-config.workspace = true
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-pack.workspace = true
+ferabido-progress.workspace = true
+ferabido-revwalk.workspace = true
+ferabido-submodule.workspace = true
 thiserror = "2"
 
 [dev-dependencies]
