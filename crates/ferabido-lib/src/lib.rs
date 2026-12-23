@@ -148,8 +148,8 @@
 //! # Stability
 //!
 //! The crate covers the areas of ADR 0005 (status of 6 December 2026 in
-//! the [API roadmap]) and is not published yet (the name on crates.io is
-//! open, #735). Until version 1.0, minor versions (`0.x`)
+//! the [API roadmap]) and is published on crates.io as `ferabido-lib`
+//! (#735). Until version 1.0, minor versions (`0.x`)
 //! may change the API; enums and structs that will grow are
 //! `#[non_exhaustive]` already, options are builders. Only this crate and
 //! its re-exports ([`ObjectId`], [`HashKind`], [`Environment`],

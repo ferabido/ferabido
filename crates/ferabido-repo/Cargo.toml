@@ -13,12 +13,12 @@ workspace = true
 
 [dependencies]
 bstr = { version = "1.13", default-features = false, features = ["std"] }
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-refs = { path = "../ferabido-refs" }
-ferabido-trace = { path = "../ferabido-trace" }
+ferabido-bstr.workspace = true
+ferabido-config.workspace = true
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-refs.workspace = true
+ferabido-trace.workspace = true
 thiserror = "2"
 
 [target.'cfg(unix)'.dependencies]

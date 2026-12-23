@@ -13,25 +13,25 @@ workspace = true
 
 [dependencies]
 bstr = { version = "1.13", default-features = false, features = ["std"] }
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-bundle = { path = "../ferabido-bundle" }
-ferabido-commitgraph = { path = "../ferabido-commitgraph" }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-http = { path = "../ferabido-http" }
-ferabido-ident = { path = "../ferabido-ident" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-refs = { path = "../ferabido-refs" }
-ferabido-remote = { path = "../ferabido-remote" }
-ferabido-repo = { path = "../ferabido-repo" }
-ferabido-submodule = { path = "../ferabido-submodule" }
-ferabido-trace = { path = "../ferabido-trace" }
-ferabido-transport = { path = "../ferabido-transport" }
+ferabido-bstr.workspace = true
+ferabido-bundle.workspace = true
+ferabido-commitgraph.workspace = true
+ferabido-config.workspace = true
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-http.workspace = true
+ferabido-ident.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-pack.workspace = true
+ferabido-progress.workspace = true
+ferabido-protocol.workspace = true
+ferabido-refs.workspace = true
+ferabido-remote.workspace = true
+ferabido-repo.workspace = true
+ferabido-submodule.workspace = true
+ferabido-trace.workspace = true
+ferabido-transport.workspace = true
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 thiserror = "2"
 

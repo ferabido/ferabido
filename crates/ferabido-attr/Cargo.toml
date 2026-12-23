@@ -12,12 +12,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-pathspec = { path = "../ferabido-pathspec" }
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-index.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-pathspec.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.186"

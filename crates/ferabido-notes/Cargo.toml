@@ -12,7 +12,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
+ferabido-hash.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
 thiserror = "2"

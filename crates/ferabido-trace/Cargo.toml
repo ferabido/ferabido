@@ -12,7 +12,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-fs.workspace = true
 jiff = "0.2.35"
 
 [target.'cfg(unix)'.dependencies]

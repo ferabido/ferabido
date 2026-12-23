@@ -8,6 +8,15 @@ of the workspace share one version.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-23
+
+### Added
+
+- The crates are published on crates.io: the program as `ferabido`
+  (`cargo install --locked ferabido`), the library as `ferabido-lib`, and the
+  internal `ferabido-*` crates they depend on. The workspace crates pin each
+  other to the exact version.
+
 ### Fixed
 
 - `pull` and `fetch` in large repositories: the check for new submodule
@@ -139,7 +148,8 @@ written in Rust.
   Intel) and Windows (x86_64). Linux is fully verified; Windows and macOS
   are being verified (see docs/platforms.md).
 
-[Unreleased]: https://github.com/ferabido/ferabido/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/ferabido/ferabido/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/ferabido/ferabido/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ferabido/ferabido/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ferabido/ferabido/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ferabido/ferabido/releases/tag/v0.1.0

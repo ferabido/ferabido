@@ -123,13 +123,13 @@ exit code.
 |---|---|
 | `ferabido-lib` | The public API. Semantic versioning: `0.x` while ADR 0005 is carried out (a minor version may break the API), `1.0` once the areas of the [roadmap](api-roadmap.md) are covered and their commands run through the library. Enums and result structs that will grow are `#[non_exhaustive]`, options are builders without public fields, so growth is not a breaking change. |
 | Re-exports of `ferabido-lib` | `ObjectId`, `HashKind` (from `ferabido-hash`), `Environment`, `MapEnv`, `SystemEnv` (from `ferabido-config`), `BStr`, `BString` (from `bstr`). These are part of the API: a breaking change to one of them is a breaking change of `ferabido-lib`. |
-| `ferabido-porcelain`, all other `ferabido-*` crates | Internal. No promise; any release may change any API. If they are published (the facade needs them on crates.io), each release is a new `0.x` and the facade pins exact versions. |
+| `ferabido-porcelain`, all other `ferabido-*` crates | Internal. No promise; any release may change any API. They are published because the facade needs them on crates.io; all crates share one version, and the facade pins them exactly. |
 
-Nothing is published to crates.io yet: `crates/ferabido-lib` has `publish = false`.
+All crates are published to crates.io since 0.1.3 (owner decision 23.12.2026), except the
+test and review tools `ferabido-difftest`, `ferabido-test-tool` and `ferabido-simcheck`.
 The facade package is named `ferabido-lib` and imported as `ferabido` (owner
-decision 06.12.2026, #735), because `ferabido` on crates.io belongs to another
-project; how the lower crates are published is still open. Until then, depend on the repository (see
-[Getting started](getting-started.md#adding-the-dependency)).
+decision 06.12.2026, #735); the package `ferabido` is the program. See
+[Getting started](getting-started.md#adding-the-dependency).
 
 The minimum supported Rust version is the `rust-version` of the workspace
 (1.88 today); raising it is a minor release.

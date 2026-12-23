@@ -12,10 +12,10 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-pathspec = { path = "../ferabido-pathspec" }
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-index.workspace = true
+ferabido-pathspec.workspace = true
 unicode-normalization = "0.1.26"
 
 [target.'cfg(unix)'.dependencies]

@@ -13,9 +13,9 @@ workspace = true
 
 [dependencies]
 memmap2 = "0.9.10"
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-trace = { path = "../ferabido-trace" }
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-trace.workspace = true
 thiserror = "2.0.18"
 
 [dev-dependencies]

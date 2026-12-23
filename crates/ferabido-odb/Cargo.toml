@@ -12,12 +12,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-config = { path = "../ferabido-config" }
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-repo = { path = "../ferabido-repo" }
+ferabido-config.workspace = true
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-object.workspace = true
+ferabido-pack.workspace = true
+ferabido-repo.workspace = true
 # zlib-rs backend: a Rust port of zlib (Zlib license) that reports zlib's own
 # error texts, which git prints ("inflate: data stream error (...)").
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }

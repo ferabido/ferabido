@@ -14,8 +14,8 @@ workspace = true
 [dependencies]
 bstr = { version = "1.13", default-features = false, features = ["std"] }
 thiserror = "2"
-ferabido-config = { path = "../ferabido-config" }
-ferabido-hash = { path = "../ferabido-hash" }
+ferabido-config.workspace = true
+ferabido-hash.workspace = true
 
 [dev-dependencies]
 ferabido-difftest = { path = "../ferabido-difftest" }

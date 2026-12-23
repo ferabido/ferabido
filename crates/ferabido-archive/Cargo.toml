@@ -14,11 +14,11 @@ workspace = true
 [dependencies]
 crc32fast = "1.5.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-attr = { path = "../ferabido-attr" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-pathspec = { path = "../ferabido-pathspec" }
-ferabido-progress = { path = "../ferabido-progress" }
+ferabido-protocol.workspace = true
+ferabido-attr.workspace = true
+ferabido-hash.workspace = true
+ferabido-index.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-pathspec.workspace = true
+ferabido-progress.workspace = true

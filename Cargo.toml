@@ -2,8 +2,62 @@
 resolver = "3"
 members = ["crates/*"]
 
+# The crates of this workspace, for [dependencies] of its crates. Exact
+# versions: all crates are released together under one version, and the
+# published crates pin each other (docs/library/README.md). Dev-dependencies
+# stay plain paths, so `cargo publish` leaves them out.
+[workspace.dependencies]
+ferabido-apply = { path = "crates/ferabido-apply", version = "=0.1.3" }
+ferabido-archive = { path = "crates/ferabido-archive", version = "=0.1.3" }
+ferabido-attr = { path = "crates/ferabido-attr", version = "=0.1.3" }
+ferabido-bstr = { path = "crates/ferabido-bstr", version = "=0.1.3" }
+ferabido-bundle = { path = "crates/ferabido-bundle", version = "=0.1.3" }
+ferabido-commit = { path = "crates/ferabido-commit", version = "=0.1.3" }
+ferabido-commitgraph = { path = "crates/ferabido-commitgraph", version = "=0.1.3" }
+ferabido-config = { path = "crates/ferabido-config", version = "=0.1.3" }
+ferabido-convert = { path = "crates/ferabido-convert", version = "=0.1.3" }
+ferabido-date = { path = "crates/ferabido-date", version = "=0.1.3" }
+ferabido-diff = { path = "crates/ferabido-diff", version = "=0.1.3" }
+ferabido-fetch = { path = "crates/ferabido-fetch", version = "=0.1.3" }
+ferabido-fs = { path = "crates/ferabido-fs", version = "=0.1.3" }
+ferabido-hash = { path = "crates/ferabido-hash", version = "=0.1.3" }
+ferabido-hook = { path = "crates/ferabido-hook", version = "=0.1.3" }
+ferabido-http = { path = "crates/ferabido-http", version = "=0.1.3" }
+ferabido-ident = { path = "crates/ferabido-ident", version = "=0.1.3" }
+ferabido-index = { path = "crates/ferabido-index", version = "=0.1.3" }
+ferabido-ingest = { path = "crates/ferabido-ingest", version = "=0.1.3" }
+ferabido-lib = { path = "crates/ferabido-lib", version = "=0.1.3" }
+ferabido-mail = { path = "crates/ferabido-mail", version = "=0.1.3" }
+ferabido-mailinfo = { path = "crates/ferabido-mailinfo", version = "=0.1.3" }
+ferabido-mailnet = { path = "crates/ferabido-mailnet", version = "=0.1.3" }
+ferabido-merge = { path = "crates/ferabido-merge", version = "=0.1.3" }
+ferabido-messages = { path = "crates/ferabido-messages", version = "=0.1.3" }
+ferabido-notes = { path = "crates/ferabido-notes", version = "=0.1.3" }
+ferabido-object = { path = "crates/ferabido-object", version = "=0.1.3" }
+ferabido-odb = { path = "crates/ferabido-odb", version = "=0.1.3" }
+ferabido-options = { path = "crates/ferabido-options", version = "=0.1.3" }
+ferabido-pack = { path = "crates/ferabido-pack", version = "=0.1.3" }
+ferabido-pathspec = { path = "crates/ferabido-pathspec", version = "=0.1.3" }
+ferabido-pcre2 = { path = "crates/ferabido-pcre2", version = "=0.1.3" }
+ferabido-porcelain = { path = "crates/ferabido-porcelain", version = "=0.1.3" }
+ferabido-progress = { path = "crates/ferabido-progress", version = "=0.1.3" }
+ferabido-protocol = { path = "crates/ferabido-protocol", version = "=0.1.3" }
+ferabido-refs = { path = "crates/ferabido-refs", version = "=0.1.3" }
+ferabido-remote = { path = "crates/ferabido-remote", version = "=0.1.3" }
+ferabido-repo = { path = "crates/ferabido-repo", version = "=0.1.3" }
+ferabido-rerere = { path = "crates/ferabido-rerere", version = "=0.1.3" }
+ferabido-revwalk = { path = "crates/ferabido-revwalk", version = "=0.1.3" }
+ferabido-server = { path = "crates/ferabido-server", version = "=0.1.3" }
+ferabido-submodule = { path = "crates/ferabido-submodule", version = "=0.1.3" }
+ferabido-trace = { path = "crates/ferabido-trace", version = "=0.1.3" }
+ferabido-trailer = { path = "crates/ferabido-trailer", version = "=0.1.3" }
+ferabido-transport = { path = "crates/ferabido-transport", version = "=0.1.3" }
+ferabido-unpack = { path = "crates/ferabido-unpack", version = "=0.1.3" }
+ferabido-version = { path = "crates/ferabido-version", version = "=0.1.3" }
+ferabido-worktree = { path = "crates/ferabido-worktree", version = "=0.1.3" }
+
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/ferabido/ferabido"

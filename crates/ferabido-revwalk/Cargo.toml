@@ -12,12 +12,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-date = { path = "../ferabido-date" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-refs = { path = "../ferabido-refs" }
+ferabido-bstr.workspace = true
+ferabido-date.workspace = true
+ferabido-hash.workspace = true
+ferabido-object.workspace = true
+ferabido-pack.workspace = true
+ferabido-refs.workspace = true
 memchr = "2.8"
 regex = { version = "1.13", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 thiserror = "2"

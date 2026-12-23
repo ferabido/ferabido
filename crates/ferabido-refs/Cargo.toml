@@ -16,10 +16,10 @@ crc32fast = "1.5.0"
 # zlib-rs: pure Rust zlib (Zlib license), as in ferabido-odb and ferabido-pack.
 memchr = "2.8"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-date = { path = "../ferabido-date" }
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
+ferabido-bstr.workspace = true
+ferabido-date.workspace = true
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
 thiserror = "2"
 
 [dev-dependencies]

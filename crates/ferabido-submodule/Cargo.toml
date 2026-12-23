@@ -12,8 +12,8 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
+ferabido-fs.workspace = true
 bstr = { version = "1.13", default-features = false, features = ["std"] }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-pathspec = { path = "../ferabido-pathspec" }
+ferabido-config.workspace = true
+ferabido-object.workspace = true
+ferabido-pathspec.workspace = true

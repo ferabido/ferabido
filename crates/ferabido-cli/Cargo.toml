@@ -33,53 +33,53 @@ mimalloc = { version = "0.1.52", optional = true, default-features = false }
 libmimalloc-sys = { version = "0.1", optional = true, default-features = false, features = ["extended"] }
 bstr = { version = "1.13", default-features = false, features = ["std"] }
 # The library API (ADR 0005); commands move onto it step by step.
-ferabido-lib = { path = "../ferabido-lib" }
-ferabido-archive = { path = "../ferabido-archive" }
-ferabido-bstr = { path = "../ferabido-bstr" }
-ferabido-attr = { path = "../ferabido-attr" }
-ferabido-apply = { path = "../ferabido-apply" }
-ferabido-commit = { path = "../ferabido-commit" }
-ferabido-bundle = { path = "../ferabido-bundle" }
-ferabido-commitgraph = { path = "../ferabido-commitgraph" }
-ferabido-config = { path = "../ferabido-config" }
-ferabido-convert = { path = "../ferabido-convert" }
-ferabido-ident = { path = "../ferabido-ident" }
-ferabido-date = { path = "../ferabido-date" }
-ferabido-diff = { path = "../ferabido-diff" }
-ferabido-fetch = { path = "../ferabido-fetch" }
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-hash = { path = "../ferabido-hash" }
-ferabido-ingest = { path = "../ferabido-ingest" }
-ferabido-hook = { path = "../ferabido-hook" }
-ferabido-index = { path = "../ferabido-index" }
-ferabido-mail = { path = "../ferabido-mail" }
-ferabido-mailnet = { path = "../ferabido-mailnet" }
-ferabido-notes = { path = "../ferabido-notes" }
-ferabido-mailinfo = { path = "../ferabido-mailinfo" }
-ferabido-merge = { path = "../ferabido-merge" }
-ferabido-messages = { path = "../ferabido-messages" }
-ferabido-object = { path = "../ferabido-object" }
-ferabido-odb = { path = "../ferabido-odb" }
-ferabido-options = { path = "../ferabido-options" }
-ferabido-pack = { path = "../ferabido-pack" }
-ferabido-pathspec = { path = "../ferabido-pathspec" }
-ferabido-porcelain = { path = "../ferabido-porcelain" }
-ferabido-protocol = { path = "../ferabido-protocol" }
-ferabido-refs = { path = "../ferabido-refs" }
-ferabido-remote = { path = "../ferabido-remote" }
-ferabido-rerere = { path = "../ferabido-rerere" }
-ferabido-repo = { path = "../ferabido-repo" }
-ferabido-revwalk = { path = "../ferabido-revwalk" }
-ferabido-server = { path = "../ferabido-server" }
-ferabido-submodule = { path = "../ferabido-submodule" }
-ferabido-progress = { path = "../ferabido-progress" }
-ferabido-trace = { path = "../ferabido-trace" }
-ferabido-trailer = { path = "../ferabido-trailer" }
-ferabido-unpack = { path = "../ferabido-unpack" }
-ferabido-transport = { path = "../ferabido-transport" }
-ferabido-http = { path = "../ferabido-http" }
-ferabido-version = { path = "../ferabido-version" }
-ferabido-worktree = { path = "../ferabido-worktree" }
+ferabido-lib.workspace = true
+ferabido-archive.workspace = true
+ferabido-bstr.workspace = true
+ferabido-attr.workspace = true
+ferabido-apply.workspace = true
+ferabido-commit.workspace = true
+ferabido-bundle.workspace = true
+ferabido-commitgraph.workspace = true
+ferabido-config.workspace = true
+ferabido-convert.workspace = true
+ferabido-ident.workspace = true
+ferabido-date.workspace = true
+ferabido-diff.workspace = true
+ferabido-fetch.workspace = true
+ferabido-fs.workspace = true
+ferabido-hash.workspace = true
+ferabido-ingest.workspace = true
+ferabido-hook.workspace = true
+ferabido-index.workspace = true
+ferabido-mail.workspace = true
+ferabido-mailnet.workspace = true
+ferabido-notes.workspace = true
+ferabido-mailinfo.workspace = true
+ferabido-merge.workspace = true
+ferabido-messages.workspace = true
+ferabido-object.workspace = true
+ferabido-odb.workspace = true
+ferabido-options.workspace = true
+ferabido-pack.workspace = true
+ferabido-pathspec.workspace = true
+ferabido-porcelain.workspace = true
+ferabido-protocol.workspace = true
+ferabido-refs.workspace = true
+ferabido-remote.workspace = true
+ferabido-rerere.workspace = true
+ferabido-repo.workspace = true
+ferabido-revwalk.workspace = true
+ferabido-server.workspace = true
+ferabido-submodule.workspace = true
+ferabido-progress.workspace = true
+ferabido-trace.workspace = true
+ferabido-trailer.workspace = true
+ferabido-unpack.workspace = true
+ferabido-transport.workspace = true
+ferabido-http.workspace = true
+ferabido-version.workspace = true
+ferabido-worktree.workspace = true
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
 # Backtracking engine (MIT) for `git grep -P` look-around and for
 # backreferences; everything else stays on the automata of `regex`.

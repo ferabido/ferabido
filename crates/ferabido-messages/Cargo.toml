@@ -9,8 +9,8 @@ homepage.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-config = { path = "../ferabido-config" }
+ferabido-fs.workspace = true
+ferabido-config.workspace = true
 unicode-width = { version = "0.2", default-features = false }
 
 # Locale objects, the charset of the locale and iconv for translated

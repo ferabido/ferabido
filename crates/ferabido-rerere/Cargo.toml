@@ -12,9 +12,9 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ferabido-fs = { path = "../ferabido-fs" }
-ferabido-diff = { path = "../ferabido-diff" }
-ferabido-hash = { path = "../ferabido-hash" }
+ferabido-fs.workspace = true
+ferabido-diff.workspace = true
+ferabido-hash.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
