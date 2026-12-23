@@ -284,7 +284,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ferabido"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "crc32fast",
@@ -351,14 +351,14 @@ dependencies = [
 
 [[package]]
 name = "ferabido-apply"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-diff",
 ]
 
 [[package]]
 name = "ferabido-archive"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "crc32fast",
  "ferabido-attr",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-attr"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-fs",
  "ferabido-hash",
@@ -387,11 +387,11 @@ dependencies = [
 
 [[package]]
 name = "ferabido-bstr"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "ferabido-bundle"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-config",
  "ferabido-hash",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-commit"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-hash",
  "ferabido-index",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-commitgraph"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-fs",
  "ferabido-hash",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-config"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-bstr",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-convert"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "encoding_rs",
  "ferabido-attr",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-date"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "jiff",
  "thiserror",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-diff"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-hash",
  "flate2",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-difftest"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-fs",
  "libc",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-fetch"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-bstr",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-fs"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "libc",
  "thiserror",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-hash"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "sha1",
  "sha1-checked",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-hook"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-bstr",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-http"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "bytes",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-ident"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-config",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-index"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-difftest",
  "ferabido-fs",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-ingest"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-config",
  "ferabido-fs",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-lib"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-apply",
@@ -655,21 +655,21 @@ dependencies = [
 
 [[package]]
 name = "ferabido-mail"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "unicode-width",
 ]
 
 [[package]]
 name = "ferabido-mailinfo"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "encoding_rs",
 ]
 
 [[package]]
 name = "ferabido-mailnet"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-fs",
  "rustls",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-merge"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-diff",
  "ferabido-hash",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-messages"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-config",
  "ferabido-fs",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-notes"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-hash",
  "ferabido-object",
@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-object"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-difftest",
  "ferabido-hash",
@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-odb"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "crc32fast",
  "ferabido-config",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-options"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-bstr",
  "ferabido-fs",
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-pack"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "crc32fast",
  "ferabido-fs",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-pathspec"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-bstr",
  "ferabido-fs",
@@ -769,14 +769,14 @@ dependencies = [
 
 [[package]]
 name = "ferabido-pcre2"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "pcre2-sys",
 ]
 
 [[package]]
 name = "ferabido-porcelain"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "fancy-regex",
@@ -828,14 +828,14 @@ dependencies = [
 
 [[package]]
 name = "ferabido-progress"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-trace",
 ]
 
 [[package]]
 name = "ferabido-protocol"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-bstr",
  "ferabido-hash",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-refs"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "crc32fast",
  "ferabido-bstr",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-remote"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-config",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-repo"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-bstr",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-rerere"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-diff",
  "ferabido-fs",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-revwalk"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-bstr",
  "ferabido-date",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-server"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-attr",
  "ferabido-bstr",
@@ -944,11 +944,11 @@ dependencies = [
 
 [[package]]
 name = "ferabido-simcheck"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "ferabido-submodule"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-config",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-test-tool"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-bundle",
@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-trace"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-fs",
  "jiff",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-trailer"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-config",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-transport"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bstr",
  "ferabido-bstr",
@@ -1023,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "ferabido-unpack"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-fs",
  "ferabido-hash",
@@ -1039,14 +1039,14 @@ dependencies = [
 
 [[package]]
 name = "ferabido-version"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "ferabido-worktree"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ferabido-difftest",
  "ferabido-fs",

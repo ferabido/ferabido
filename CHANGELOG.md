@@ -8,6 +8,14 @@ of the workspace share one version.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-23
+
+### Added
+
+- Every published crate has a README for crates.io: what Ferabido is, the
+  project link and what the crate is for. 0.1.3 reached crates.io only for
+  some crates and without READMEs.
+
 ## [0.1.3] - 2026-12-23
 
 ### Added
@@ -148,7 +156,8 @@ written in Rust.
   Intel) and Windows (x86_64). Linux is fully verified; Windows and macOS
   are being verified (see docs/platforms.md).
 
-[Unreleased]: https://github.com/ferabido/ferabido/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/ferabido/ferabido/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/ferabido/ferabido/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/ferabido/ferabido/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ferabido/ferabido/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ferabido/ferabido/compare/v0.1.0...v0.1.1
